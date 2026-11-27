@@ -145,22 +145,16 @@ public class SqlStorageProvider implements ITransactionable, IStorageProvider, I
     public int setAttributes(ObjectType objType, LambdaExpression filterExpression, Map<String, Object> newValues, ActionWithOneArg<PreExecuteCommandEventArgs> preExecutionCallback, ActionWithOneArg<PostExecuteCommandEventArgs> postExecutionCallback) {
         //检查传入的集合
         for (String valuePair : newValues.keySet()) {
-            //无法找到对应的属性名称
-            if (objType.getAttributes().stream().allMatch(p -> (!Objects.equals(p.getTargetField(), valuePair) && !p.getTargetField().toLowerCase().equals(valuePair.toLowerCase(Locale.ROOT)))))
-                throw new IllegalArgumentException("映射集合中的Key无法与对象中任意属性相对应");
+            //无法找到对应的属性 键可以是属性名称 也可以是映射字段名
+            if (findAttribute(objType, valuePair) == null)
+                throw new IllegalArgumentException("映射集合中的" + valuePair + "无法与对象中任意属性相对应");
             //要改动的属性名称为自增主键
-            if (objType instanceof EntityType) {
-                EntityType entityType = (EntityType) objType;
-                if (entityType.getKeyFields().stream().anyMatch(p -> (Objects.equals(p, valuePair) || p.equals(valuePair.toLowerCase(Locale.ROOT)))) && entityType.getKeyIsSelfIncreased())
-                    throw new IllegalArgumentException("不能更改自增主键的值");
-            }
+            checkKeyIsSelfIncreased(objType, valuePair);
         }
 
         List<IFieldSetter> setters = new ArrayList<>();
         for (String key : newValues.keySet()) {
-            Attribute attribute = objType.getAttribute(key);
-            if (attribute == null)
-                attribute = objType.getAttributes().stream().filter(p -> p.getTargetField().equalsIgnoreCase(key)).findFirst().orElse(null);
+            Attribute attribute = findAttribute(objType, key);
             if (attribute == null)
                 throw new IllegalArgumentException("映射集合中的" + key + "无法找到对应的属性");
             IFieldSetter set = SqlUtils.getFieldSetter(attribute.getDataType(), attribute.getTargetField(), newValues.get(key), false, null);
@@ -186,22 +180,21 @@ public class SqlStorageProvider implements ITransactionable, IStorageProvider, I
     public int increaseAttributes(ObjectType objType, LambdaExpression filterExpression, Map<String, Object> increaseValues, ActionWithOneArg<PreExecuteCommandEventArgs> preExecutionCallback, ActionWithOneArg<PostExecuteCommandEventArgs> postExecutionCallback) {
         //检查传入的集合
         for (String valuePair : increaseValues.keySet()) {
+            //无法找到对应的属性 键可以是属性名称 也可以是映射字段名
+            if (findAttribute(objType, valuePair) == null)
+                throw new IllegalArgumentException("映射集合中的" + valuePair + "无法与对象中任意属性相对应");
             //要改动的属性名称为自增主键
-            if (objType instanceof EntityType) {
-                EntityType entityType = (EntityType) objType;
-                if (entityType.getKeyFields().stream().anyMatch(p -> (Objects.equals(p, valuePair) || p.equals(valuePair.toLowerCase(Locale.ROOT)))) && entityType.getKeyIsSelfIncreased())
-                    throw new IllegalArgumentException("不能更改自增主键的值");
-            }
-            //无法找到对应的属性名称
-            if (objType.getAttributes().stream().allMatch(p -> (!Objects.equals(p.getTargetField(), valuePair) && !p.getTargetField().toLowerCase().equals(valuePair.toLowerCase(Locale.ROOT)))))
-                throw new IllegalArgumentException("映射集合中的Key无法与对象中任意属性相对应");
+            checkKeyIsSelfIncreased(objType, valuePair);
         }
 
         List<IFieldSetter> setters = new ArrayList<>();
         for (String key : increaseValues.keySet()) {
-            Attribute attribute = objType.getAttribute(key);
-            if (!attribute.getDataType().isPrimitive())
-                throw new IllegalArgumentException("无法为非值类型创建增量字段设值器");
+            Attribute attribute = findAttribute(objType, key);
+            if (attribute == null)
+                throw new IllegalArgumentException("映射集合中的" + key + "无法找到对应的属性");
+            //增量只支持基础类型与包装类型
+            if (!isValueType(attribute.getDataType()))
+                throw new IllegalArgumentException("无法为非值类型" + key + "创建增量字段设值器");
             IFieldSetter set = SqlUtils.getFieldSetter(attribute.getDataType(), attribute.getTargetField(), increaseValues.get(key), true, null);
             setters.add(set);
         }
@@ -209,6 +202,46 @@ public class SqlStorageProvider implements ITransactionable, IStorageProvider, I
         ChangeSql sql = this.getChangeSql(objType, filterExpression, setters);
 
         return this.executeSql(preExecutionCallback, postExecutionCallback, sql);
+    }
+
+    /**
+     * 按属性名称或映射字段名查找属性
+     *
+     * @param objType 要在其中查找属性的对象类型
+     * @param key     属性名称或映射字段名
+     * @return 找到的属性 找不到返回null
+     */
+    private static Attribute findAttribute(ObjectType objType, String key) {
+        //属性名称优先 其次是映射字段名
+        Attribute attribute = objType.getAttribute(key);
+        if (attribute == null) attribute = objType.findAttributeByTargetField(key);
+        if (attribute == null) throw new IllegalArgumentException("映射集合中的" + key + "无法与对象中任意属性相对应");
+        return attribute;
+    }
+
+    /**
+     * 检查要改动的属性是否为自增主键
+     *
+     * @param objType 要检查的对象类型
+     * @param key     属性名称或映射字段名
+     */
+    private static void checkKeyIsSelfIncreased(ObjectType objType, String key) {
+        if (!(objType instanceof EntityType)) return;
+        EntityType entityType = (EntityType) objType;
+        if (entityType.getKeyIsSelfIncreased() && (entityType.getKeyAttributes().contains(key) || entityType.getKeyFields().contains(key)))
+            throw new IllegalArgumentException("不能更改自增主键" + key + "的值");
+    }
+
+    /**
+     * 判断数据类型是否为值类型 即基础类型或包装类型
+     *
+     * @param dataType 数据类型
+     * @return 是否为值类型
+     */
+    private static boolean isValueType(Class<?> dataType) {
+        if (dataType == null) return false;
+        return dataType.isPrimitive() || Number.class.isAssignableFrom(dataType)
+                || dataType == Boolean.class || dataType == Character.class;
     }
 
     /**
@@ -462,7 +495,7 @@ public class SqlStorageProvider implements ITransactionable, IStorageProvider, I
     private void getSourceAndCriteria(LambdaExpression filterExpression, ObjectDataModel model, ObjectReferencePack<ISource> source, ObjectReferencePack<ICriteria> finalCriteria, Class<?> clazz) {
 
         List<ParameterExpression> parameterExpressionList = Arrays.stream(filterExpression.getParameters()).filter(ParameterExpression::getIsHost).collect(Collectors.toList());
-        if (parameterExpressionList.size() > 0)
+        if (!parameterExpressionList.isEmpty())
             clazz = parameterExpressionList.get(0).getType();
         //构造当前类型的Rop查询
         RopContext context = new RopContext(clazz, model, this.sqlExecutor.getSourceType(), null, null);
