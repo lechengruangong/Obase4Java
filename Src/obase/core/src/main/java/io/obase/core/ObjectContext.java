@@ -229,6 +229,9 @@ public abstract class ObjectContext {
     /**
      * 将对象标记为已删除
      *
+     * <p>本方法只打删除标记，调用 saveChanges 时才真正从数据源删除。</p>
+     * <p>对象不在上下文中（未被查询或附加）时不执行任何操作。</p>
+     *
      * @param obj 要标记为删除的对象
      * @param <T> 对象的类型
      */
@@ -237,6 +240,9 @@ public abstract class ObjectContext {
         ObjectType ot = this.getModel().getObjectType(obj.getClass());
         //获取删除对象的标识（标识:通过模型的主键标识）
         ObjectKey key = ObjectSystemVisitor.getObjectKey(obj, ot);
+        //上下文中还没有任何旧对象 直接返回
+        if (this.oldObjects == null)
+            return;
         //如果上下文中不存在这个旧对象则不执行任何操作
         if (!this.oldObjects.containsKey(key))
             return;
