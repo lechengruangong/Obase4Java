@@ -236,6 +236,12 @@ public abstract class TypeElement {
             inter1.forbidLazyLoading();
         }
 
+        //如果传入的value为null 则直接调用SetValue设置为null
+        if (value == null) {
+            this.valueSetter.setValue(targetObj, null);
+            return;
+        }
+
         //前置过滤，如果value实现了IEnumerable或IEnumerable<>，调用另一重载。
         Class<?> valueType = value.getClass();
 
