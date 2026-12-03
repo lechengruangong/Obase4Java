@@ -280,7 +280,8 @@ public class SimpleTypeEnumerableTest {
 
         int local = 1;
         //获取第2个元素
-        var elementAtResult = context.createSet(JavaBean.class).elementAt(local);
+        //按IntNumber排序 保证取到的顺序与插入顺序一致(数据源不保证行的物理顺序,更新过的行可能被移动到末尾)
+        var elementAtResult = context.createSet(JavaBean.class).sorted(JavaBean::getIntNumber).elementAt(local);
 
         assertTrue(elementAtResult.isPresent());
         //第2个元素的IntNumber为2
@@ -298,13 +299,15 @@ public class SimpleTypeEnumerableTest {
         var context = ContextUtils.createContext(dataSource);
 
         //找出第一个
-        var firstResult = context.createSet(JavaBean.class).findFirst(p -> p.getDoubleNumber() > 90);
+        //按IntNumber排序 保证取到的顺序与插入顺序一致(数据源不保证行的物理顺序,更新过的行可能被移动到末尾)
+        var firstResult = context.createSet(JavaBean.class).sorted(JavaBean::getIntNumber)
+                .findFirst(p -> p.getDoubleNumber() > 90);
 
         assertTrue(firstResult.isPresent());
         //第一个DecimalNumber大于90的对象的IntNumber为4
         assertEquals(4, firstResult.get().getIntNumber());
         //找出第一个
-        firstResult = context.createSet(JavaBean.class).findFirst();
+        firstResult = context.createSet(JavaBean.class).sorted(JavaBean::getIntNumber).findFirst();
 
         assertTrue(firstResult.isPresent());
         //第一个对象的IntNumber为1

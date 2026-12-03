@@ -4,6 +4,7 @@ import io.obase.providers.sql.EDataSource;
 import io.obase.test.ConfigSetUp;
 import io.obase.test.ContextUtils;
 import io.obase.test.configuration.TestCaseSourceConfigurationManager;
+import io.obase.test.domain.association.Class;
 import io.obase.test.domain.functional.dataError.DataErrorStudent;
 import io.obase.test.domain.functional.dataError.DataErrorStudentInfo;
 import org.junit.jupiter.api.AfterAll;
@@ -21,6 +22,11 @@ import static org.junit.jupiter.api.Assertions.*;
 public class DataErrorTest {
 
     /**
+     * 不存在的学校标识 用于构造外键指向不存在数据的数据错误场景
+     */
+    private static final long NOT_EXIST_SCHOOL_ID = 999999L;
+
+    /**
      * 初始化方法
      */
     @BeforeAll
@@ -32,6 +38,7 @@ public class DataErrorTest {
             //清理可能的冗余数据
             context.createSet(DataErrorStudent.class).delete(p -> p.getStudentId() >= 0, DataErrorStudent.class);
             context.createSet(DataErrorStudentInfo.class).delete(p -> p.getStudentInfoId() >= 0, DataErrorStudentInfo.class);
+            context.createSet(Class.class).delete(p -> p.getSchoolId() == NOT_EXIST_SCHOOL_ID, Class.class);
 
             context = ContextUtils.createContext(dataSource);
 
@@ -51,6 +58,12 @@ public class DataErrorTest {
                 context.attach(studentInfo);
             }
 
+            //添加一个班级 其学校标识在数据库中不存在 用于测试包含不存在的关联引用时的查询
+            Class errorClass = new Class();
+            errorClass.setName("数据错误的班级");
+            errorClass.setSchoolId(NOT_EXIST_SCHOOL_ID);
+            context.attach(errorClass);
+
             context.saveChanges();
         }
     }
@@ -67,6 +80,7 @@ public class DataErrorTest {
             //清理可能的冗余数据
             context.createSet(DataErrorStudent.class).delete(p -> p.getStudentId() >= 0, DataErrorStudent.class);
             context.createSet(DataErrorStudentInfo.class).delete(p -> p.getStudentInfoId() >= 0, DataErrorStudentInfo.class);
+            context.createSet(Class.class).delete(p -> p.getSchoolId() == NOT_EXIST_SCHOOL_ID, Class.class);
         }
     }
 
@@ -125,5 +139,16 @@ public class DataErrorTest {
         var exception2 = assertThrows(IllegalArgumentException.class, saveContext::saveChanges, "应抛出异常:发生了伴随关联保存错误:已建立了伴随关联,但参与该关联的关联端对象中存在没有附加到上下文的对象,请检查以下类型的新对象有没有正确的附加:DataErrorStudentInfo.");
         assertNotNull(exception2);
         assertTrue(exception2.getMessage().contains("发生了伴随关联保存错误:已建立了伴随关联,但参与该关联的关联端对象中存在没有附加到上下文的对象,请检查以下类型的新对象有没有正确的附加:DataErrorStudentInfo."));
+
+        //关联引用的外键指向一个不存在的数据 查询时包含该关联引用
+        var classContext = ContextUtils.createContext(dataSource);
+        //查询学校标识在数据库中不存在的班级 并包含学校引用
+        var errorClass = classContext.createSet(Class.class).include(Class::getSchool)
+                .findFirst(p -> p.getSchoolId() == NOT_EXIST_SCHOOL_ID).orElse(null);
+        //班级本身能查到
+        assertNotNull(errorClass);
+        assertEquals(NOT_EXIST_SCHOOL_ID, errorClass.getSchoolId());
+        //学校标识在数据库中不存在 关联引用应为null 而不是抛出异常
+        assertNull(errorClass.getSchool());
     }
 }
