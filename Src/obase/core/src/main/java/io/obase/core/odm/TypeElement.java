@@ -239,6 +239,13 @@ public abstract class TypeElement {
         //如果传入的value为null 则直接调用SetValue设置为null
         if (value == null) {
             this.valueSetter.setValue(targetObj, null);
+
+            if (targetObj instanceof IIntervene) {
+                IIntervene inter2 = (IIntervene) targetObj;
+                //启用延迟加载（防止延迟加载期间内部访问属性又开始加载，造成死循环）
+                inter2.enableLazyLoading();
+            }
+
             return;
         }
 
@@ -254,7 +261,7 @@ public abstract class TypeElement {
 
         if (targetObj instanceof IIntervene) {
             IIntervene inter2 = (IIntervene) targetObj;
-            //禁用延迟加载（防止延迟加载期间内部访问属性又开始加载，造成死循环）
+            //启用延迟加载（防止延迟加载期间内部访问属性又开始加载，造成死循环）
             inter2.enableLazyLoading();
         }
     }
