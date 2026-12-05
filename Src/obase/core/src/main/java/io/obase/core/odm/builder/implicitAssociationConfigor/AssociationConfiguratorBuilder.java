@@ -191,6 +191,21 @@ public class AssociationConfiguratorBuilder {
     }
 
     /**
+     * 获取关联端标签。
+     * 与generateEndsTag方法的区别是不校验关联端个数，关联端少于2个时返回按已有端类型生成的标签，
+     * 便于在配置审阅时按标签分组查找重复的隐式关联块。
+     *
+     * @return 关联端标签
+     */
+    public String getEndsTag() {
+        if (!Utils.getStringIsEmpty(this.endsTag))
+            return this.endsTag;
+
+        Class<?>[] endTypes = this.endConfigurations.stream().map(AssociationEndConfiguration::getEntityType).toArray(Class[]::new);
+        return generateEndsTag(endTypes, this.builder);
+    }
+
+    /**
      * 设置映射表
      * 与按关联端伴随关系推断出的映射表不一致时，build方法会抛出IllegalArgumentException
      *
