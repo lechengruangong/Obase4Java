@@ -8,6 +8,9 @@
 */
 package io.obase.test.core.functional;
 
+import com.alibaba.fastjson.JSON;
+import com.alibaba.fastjson.JSONArray;
+import com.alibaba.fastjson.JSONObject;
 import io.obase.core.odm.AssociationReference;
 import io.obase.core.odm.AssociationType;
 import io.obase.core.odm.EntityType;
@@ -32,7 +35,7 @@ public class OdmValidatorSnapshotTest {
 
     /**
      * 合法模型
-     * 验证通过时应提供模型和配置项快照
+     * 验证通过时应提供模型和配置项快照 toString 输出结构化的JSON摘要
      */
     @Test
     public void validateValidModelExposesModelAndConfiguration() {
@@ -49,11 +52,25 @@ public class OdmValidatorSnapshotTest {
         Assertions.assertEquals(2, result.getConfiguration().getRegistrations().size());
         Assertions.assertTrue(result.getConfiguration().getRegistrations().stream()
                 .allMatch(p -> p.getEntry().equals("Entity")));
+
+        //toString 输出结构化的JSON摘要
+        JSONObject json = JSON.parseObject(result.toString());
+        Assertions.assertTrue(json.getBooleanValue("isValid"));
+        Assertions.assertFalse(json.getString("message").isEmpty());
+        //两个实体型 没有关联型
+        JSONObject model = json.getJSONObject("model");
+        Assertions.assertEquals(2, model.getIntValue("entityTypes"));
+        Assertions.assertEquals(0, model.getIntValue("associationTypes"));
+        JSONObject configuration = json.getJSONObject("configuration");
+        Assertions.assertEquals(2, configuration.getIntValue("typeConfigurations"));
+        Assertions.assertEquals(0, configuration.getIntValue("duplicateImplicitAssociations"));
+        //没有问题
+        Assertions.assertTrue(json.getJSONArray("issues").isEmpty());
     }
 
     /**
      * 非法模型
-     * 验证未通过时模型为null 但配置项快照仍然可用
+     * 验证未通过时模型为null 但配置项快照仍然可用 toString 摘要报告完整性检查错误
      */
     @Test
     public void validateInvalidModelStillExposesConfiguration() {
@@ -64,51 +81,56 @@ public class OdmValidatorSnapshotTest {
         Assertions.assertNotNull(result.getConfiguration());
         Assertions.assertEquals(1, result.getConfiguration().getTypeConfigurations().size());
         Assertions.assertEquals(1, result.getConfiguration().getRegistrations().size());
+
+        //toString 摘要里包含完整性检查错误 且模型为null
+        JSONObject json = JSON.parseObject(result.toString());
+        Assertions.assertFalse(json.getBooleanValue("isValid"));
+        Assertions.assertNull(json.get("model"));
+        Assertions.assertEquals(1, json.getJSONObject("configuration").getIntValue("typeConfigurations"));
+        JSONArray issues = json.getJSONArray("issues");
+        Assertions.assertFalse(issues.isEmpty());
+        Assertions.assertTrue(issues.getString(0).contains("完整性检查未通过"));
     }
 
     /**
-     * 同一类型被重复配置
-     * 配置项字典只保留一个配置项 但登记记录能反映出配置了两次
+     * 配置项快照能反映重复登记 入口覆盖与忽略冲突
+     * 同一类型被重复配置 先用复杂类型入口再用实体型入口 以及既被忽略又被配置的情况
      */
     @Test
-    public void validateEntityConfiguredTwiceRegistrationRecorded() {
-        OdmValidator.ValidationResult result = new RepeatEntityValidator().validate();
-
-        Assertions.assertEquals(2, result.getConfiguration().getRegistrations().stream()
+    public void validateConfigurationSnapshotReportsDuplicateOverwriteAndIgnore() {
+        //同一类型被重复配置 配置项字典只保留一个配置项 但登记记录能反映出配置了两次
+        OdmValidator.ValidationResult repeatResult = new RepeatEntityValidator().validate();
+        Assertions.assertEquals(2, repeatResult.getConfiguration().getRegistrations().stream()
                 .filter(p -> p.getEntry().equals("Entity")).count());
-        Assertions.assertEquals(java.util.Arrays.asList(1, 2), result.getConfiguration().getRegistrations().stream()
+        Assertions.assertEquals(java.util.Arrays.asList(1, 2), repeatResult.getConfiguration().getRegistrations().stream()
                 .map(p -> p.getSequence()).collect(Collectors.toList()));
         //重复配置后仍然是同一个配置项
-        Assertions.assertEquals(1, result.getConfiguration().getTypeConfigurations().size());
-    }
+        Assertions.assertEquals(1, repeatResult.getConfiguration().getTypeConfigurations().size());
+        //toString 摘要能报出重复登记
+        JSONObject repeatJson = JSON.parseObject(repeatResult.toString());
+        Assertions.assertEquals(2, repeatJson.getJSONObject("configuration").getIntValue("registrations"));
+        Assertions.assertTrue(repeatJson.getJSONArray("issues").toJavaList(String.class).stream()
+                .anyMatch(p -> p.contains("重复登记")));
 
-    /**
-     * 同一类型先用复杂类型入口 再用实体型入口配置
-     * 后写的实体型配置项会覆盖先写的复杂类型配置项 登记记录能反映入口的变化
-     */
-    @Test
-    public void validateComplexThenEntityRegistrationShowsOverwrite() {
-        OdmValidator.ValidationResult result = new ComplexThenEntityValidator().validate();
-
-        Assertions.assertEquals(2, result.getConfiguration().getRegistrations().size());
-        Assertions.assertEquals("Complex", result.getConfiguration().getRegistrations().get(0).getEntry());
-        Assertions.assertEquals("Entity", result.getConfiguration().getRegistrations().get(1).getEntry());
-        Assertions.assertEquals(1, result.getConfiguration().getTypeConfigurations().size());
+        //同一类型先用复杂类型入口 再用实体型入口配置 后写的配置项会覆盖先写的
+        OdmValidator.ValidationResult overwriteResult = new ComplexThenEntityValidator().validate();
+        Assertions.assertEquals(2, overwriteResult.getConfiguration().getRegistrations().size());
+        Assertions.assertEquals("Complex", overwriteResult.getConfiguration().getRegistrations().get(0).getEntry());
+        Assertions.assertEquals("Entity", overwriteResult.getConfiguration().getRegistrations().get(1).getEntry());
+        Assertions.assertEquals(1, overwriteResult.getConfiguration().getTypeConfigurations().size());
         //生效的是后写的实体型配置项
-        Assertions.assertTrue(result.getConfiguration().getTypeConfigurations().values().iterator().next()
+        Assertions.assertTrue(overwriteResult.getConfiguration().getTypeConfigurations().values().iterator().next()
                 instanceof EntityTypeConfiguration);
-    }
 
-    /**
-     * 类型既被忽略又被配置
-     * 忽略类型集合与配置项字典会同时包含该类型 配置项实际不会生效
-     */
-    @Test
-    public void validateIgnoredTypeConfiguredIgnoreAndConfigurationBothVisible() {
-        OdmValidator.ValidationResult result = new IgnoredAndConfiguredValidator().validate();
-
-        Assertions.assertTrue(result.getConfiguration().getIgnoredTypes().contains(SnapshotObject.class));
-        Assertions.assertTrue(result.getConfiguration().getTypeConfigurations().containsKey(SnapshotObject.class));
+        //类型既被忽略又被配置 配置项实际不会生效
+        OdmValidator.ValidationResult ignoredResult = new IgnoredAndConfiguredValidator().validate();
+        Assertions.assertTrue(ignoredResult.getConfiguration().getIgnoredTypes().contains(SnapshotObject.class));
+        Assertions.assertTrue(ignoredResult.getConfiguration().getTypeConfigurations().containsKey(SnapshotObject.class));
+        //toString 摘要能报出配置被忽略覆盖
+        JSONObject ignoredJson = JSON.parseObject(ignoredResult.toString());
+        Assertions.assertEquals(1, ignoredJson.getJSONObject("configuration").getIntValue("ignoredAndConfigured"));
+        Assertions.assertTrue(ignoredJson.getJSONArray("issues").toJavaList(String.class).stream()
+                .anyMatch(p -> p.contains("配置被忽略覆盖")));
     }
 
     /**
@@ -143,6 +165,14 @@ public class OdmValidatorSnapshotTest {
         //两个关联型中 一个被两处引用元素使用 另一个是孤儿
         Assertions.assertEquals(0, usedTypes.stream().filter(p -> p == associationTypes.get(0)).count());
         Assertions.assertEquals(2, usedTypes.stream().filter(p -> p == associationTypes.get(1)).count());
+
+        //toString 摘要能报出隐式关联重复与孤儿关联型
+        JSONObject json = JSON.parseObject(result.toString());
+        Assertions.assertEquals(1,
+                json.getJSONObject("configuration").getIntValue("duplicateImplicitAssociations"));
+        List<String> issues = json.getJSONArray("issues").toJavaList(String.class);
+        Assertions.assertTrue(issues.stream().anyMatch(p -> p.contains("隐式关联重复")));
+        Assertions.assertTrue(issues.stream().anyMatch(p -> p.contains("孤儿关联型")));
     }
 
     /**
