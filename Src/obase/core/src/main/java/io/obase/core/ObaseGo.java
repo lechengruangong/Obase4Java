@@ -9,7 +9,10 @@
 package io.obase.core;
 
 import io.obase.core.expression.SerializedPredicate;
+import io.obase.core.saving.BatchInsertOptions;
 
+import java.util.ArrayList;
+import java.util.List;
 import java.util.Map;
 
 /**
@@ -93,6 +96,31 @@ public class ObaseGo<TContext extends ObjectContext> {
     public <T> void saveNew(T obj) {
         ObjectContext context = this.getObjectContext();
         context.attach(obj);
+        context.saveChanges();
+    }
+
+    /**
+     * 创建一个对象上下文 基于它将一组对象登记为待批量插入并立即执行
+     *
+     * @param objects 要插入的对象集合
+     * @param <T>     对象的类型
+     */
+    public <T> void insertRange(List<T> objects) {
+        this.insertRange(objects, null);
+    }
+
+    /**
+     * 创建一个对象上下文 基于它将一组对象登记为待批量插入并立即执行
+     *
+     * @param objects 要插入的对象集合
+     * @param options 批量插入选项 为null时使用默认值
+     * @param <T>     对象的类型
+     */
+    public <T> void insertRange(List<T> objects, BatchInsertOptions options) {
+        ObjectContext context = this.getObjectContext();
+        List<Object> values = new ArrayList<>(objects.size());
+        values.addAll(objects);
+        context.insertRange(values, options);
         context.saveChanges();
     }
 }

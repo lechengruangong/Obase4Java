@@ -17,6 +17,7 @@ import io.obase.core.odm.PrimitiveType;
 import io.obase.core.odm.StructuralType;
 import io.obase.core.query.QueryExpressionParser;
 import io.obase.core.query.QueryProvider;
+import io.obase.core.saving.BatchInsertOptions;
 
 import java.io.Serializable;
 import java.lang.reflect.Array;
@@ -289,6 +290,41 @@ public class ObjectSet<T> implements ObaseStream<T> {
 
         //设值值
         return this.objectContext.getConfigProvider().getSavingProvider().increaseAttributes(this.objectContext.getModel().getObjectType(clazz), expression, newValues);
+    }
+
+    /**
+     * 将一组对象登记为待批量插入 对象不进入对象仓 不参与变更跟踪 实际插入在下次saveChanges时执行
+     * <p>注意:此方法不进行对象跟踪 不探测关联对象 不处理伴随关联(隐式关联表) 不会触发查询/延迟加载</p>
+     * <p>插入成功后对象状态保持不变 也不会转入跟踪 但会登记进对象上下文供后续检测 为避免重复插入:对象若已被本上下文跟踪 登记时会先从对象仓摘除;写入成功后这些实例会被标记为"已批量插入" 此后attach它们会抛IllegalStateException 重复登记会被跳过</p>
+     * <p>自增主键:options.getIdentityRetrieval()为Auto或PerRow时 插入成功后会回填到对象的键属性(可在同一上下文内直接用于给子对象设外键);默认None不回填</p>
+     *
+     * @param objects 要登记的对象集合 批次内所有对象的类型必须完全相同
+     */
+    public void insertRange(List<T> objects) {
+        this.insertRange(objects, null);
+    }
+
+    /**
+     * 将一组对象登记为待批量插入
+     *
+     * @param objects 要登记的对象集合 批次内所有对象的类型必须完全相同
+     * @param options 批量插入选项 为null时使用默认值
+     */
+    public void insertRange(List<T> objects, BatchInsertOptions options) {
+        if (objects == null) throw new IllegalArgumentException("objects不能为空");
+        List<Object> values = new ArrayList<>(objects.size());
+        values.addAll(objects);
+        this.objectContext.registerBatchInsert(this.typeClass, values, options);
+    }
+
+    /**
+     * 就地批量插入的别名(与removeDirectly命名风格一致)
+     *
+     * @param objects 要登记的对象集合
+     * @param options 批量插入选项 为null时使用默认值
+     */
+    public void insertDirectly(List<T> objects, BatchInsertOptions options) {
+        this.insertRange(objects, options);
     }
 
     /**

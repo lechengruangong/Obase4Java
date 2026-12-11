@@ -16,6 +16,9 @@ import io.obase.core.mapping.pipeline.IMappingModule;
 import io.obase.core.odm.*;
 import io.obase.core.query.QueryProvider;
 import io.obase.core.query.heterog.HeterogQueryProvider;
+import io.obase.core.saving.BatchInsertOptions;
+import io.obase.core.saving.BatchInsertResult;
+import io.obase.core.saving.EIdentityRetrieval;
 import io.obase.core.saving.ObjectSystemVisitor;
 import io.obase.core.saving.SavingProvider;
 
@@ -55,6 +58,28 @@ public abstract class ObjectContext {
      * 本地事务是否开始
      */
     private boolean transactionBegun;
+
+    /**
+     * 有序的待批量插入登记:登记顺序即执行顺序(先父后子依赖此顺序)
+     */
+    private final List<PendingBatchInsert> pendingBatchInserts = new ArrayList<>();
+
+    /**
+     * 已批量插入但不参与跟踪的对象(按标识登记):不进oldObjects 供之后的检测使用
+     */
+    private final Map<ObjectKey, ObjectHouse> oldPendingBatchInserts = new HashMap<>();
+
+    /**
+     * 已登记 待执行的批量插入对象(按引用相等)
+     */
+    private final Set<Object> pendingBatchInsertStates =
+            Collections.newSetFromMap(new IdentityHashMap<>());
+
+    /**
+     * 已写入 禁止再附加的批量插入对象(按引用相等)
+     */
+    private final Set<Object> insertedBatchInsertStates =
+            Collections.newSetFromMap(new IdentityHashMap<>());
     /**
      * Initializing（开始初始化）事件，在执行第一项初始化任务前引发
      */
@@ -364,6 +389,7 @@ public abstract class ObjectContext {
      * @param <T> 对象类型
      */
     public <T> void attach(T obj) {
+        this.ensureNotBatchInserted(obj);
         if (!this.attached(obj)) {
             ObjectReferencePack<T> objRef = new ObjectReferencePack<>();
             objRef.realValue = obj;
@@ -380,6 +406,11 @@ public abstract class ObjectContext {
      * @param <T>    对象类型
      */
     public <T> void attach(ObjectReferencePack<T> obj, boolean isNew, boolean asRoot) {
+        if (isNew)
+            this.ensureNotBatchInserted(obj.realValue);
+        else
+            this.removeOldPendingBatchInsert(obj.realValue);
+
         //根据对象类型获取模型对象
         ObjectType objectType = this.model.getObjectType(obj.realValue.getClass());
         if (objectType == null)
@@ -635,6 +666,222 @@ public abstract class ObjectContext {
     }
 
     /**
+     * 一条待批量插入的登记(同一ObjectType的多次登记合并为一条 按首次登记顺序执行)
+     */
+    private static class PendingBatchInsert {
+
+        /**
+         * 对象的CLR类型
+         */
+        private final Class<?> clrType;
+
+        /**
+         * 批量插入选项
+         */
+        private BatchInsertOptions options;
+
+        /**
+         * 待插入的对象集合
+         */
+        private final List<Object> objects = new ArrayList<>();
+
+        /**
+         * 创建待批量插入登记
+         *
+         * @param clrType 对象的CLR类型
+         */
+        private PendingBatchInsert(Class<?> clrType) {
+            this.clrType = clrType;
+        }
+    }
+
+    /**
+     * 将一组混合类型的对象登记为待批量插入 对象按CLR类型自动分组
+     * <p>不同分组各自成为一个执行单元 如需整体原子性 请先调用beginTransaction</p>
+     * <p>注意:此方法不进行对象跟踪 不探测关联对象 不处理伴随关联(隐式关联表) 不会触发查询/延迟加载</p>
+     *
+     * @param objects 要登记的对象集合
+     */
+    public void insertRange(List<Object> objects) {
+        this.insertRange(objects, null);
+    }
+
+    /**
+     * 将一组混合类型的对象登记为待批量插入 对象按CLR类型自动分组
+     * <p>不同分组各自成为一个执行单元 如需整体原子性 请先调用beginTransaction</p>
+     * <p>注意:此方法不进行对象跟踪 不探测关联对象 不处理伴随关联(隐式关联表) 不会触发查询/延迟加载</p>
+     *
+     * @param objects 要登记的对象集合
+     * @param options 批量插入选项 为null时使用默认值
+     */
+    public void insertRange(List<Object> objects, BatchInsertOptions options) {
+        if (objects == null) throw new IllegalArgumentException("objects不能为空");
+
+        Map<Class<?>, List<Object>> groups = new LinkedHashMap<>();
+        for (Object obj : objects) {
+            if (obj == null) continue;
+            if (this.model.getObjectType(obj.getClass()) == null)
+                throw new IllegalArgumentException("类型" + obj.getClass() + "未在对象数据模型中注册.");
+            groups.computeIfAbsent(obj.getClass(), p -> new ArrayList<>()).add(obj);
+        }
+
+        for (Map.Entry<Class<?>, List<Object>> group : groups.entrySet())
+            this.registerBatchInsert(group.getKey(), group.getValue(), options);
+    }
+
+    /**
+     * 清除所有已登记但尚未执行的批量插入对象 以及oldPendingBatchInserts里的检测登记
+     * <p>清除后这些实例回到"未登记"状态 可以重新登记;已经写入库中的行不会被撤销</p>
+     */
+    public void clearPendingBatchInserts() {
+        for (PendingBatchInsert entry : this.pendingBatchInserts)
+            for (Object obj : entry.objects)
+                this.pendingBatchInsertStates.remove(obj);
+        this.pendingBatchInserts.clear();
+        this.oldPendingBatchInserts.clear();
+    }
+
+    /**
+     * 登记一批待批量插入的对象
+     *
+     * @param clrType 对象的CLR类型
+     * @param objects 对象集合
+     * @param options 批量插入选项
+     */
+    void registerBatchInsert(Class<?> clrType, List<Object> objects, BatchInsertOptions options) {
+        ObjectType objectType = this.model.getObjectType(clrType);
+        if (objectType == null) throw new IllegalArgumentException("类型" + clrType + "未在对象数据模型中注册.");
+
+        PendingBatchInsert entry = null;
+        for (PendingBatchInsert pending : this.pendingBatchInserts)
+            if (pending.clrType == clrType) {
+                entry = pending;
+                break;
+            }
+        if (entry == null) {
+            entry = new PendingBatchInsert(clrType);
+            //追加在末尾:父先登记则父先执行
+            this.pendingBatchInserts.add(entry);
+        }
+        entry.options = options == null ? BatchInsertOptions.getDefault() : options;
+
+        for (Object obj : objects) {
+            if (obj == null) continue;
+
+            //①已写入过则抛;已登记过则跳过 杜绝同一实例写两次
+            if (this.insertedBatchInsertStates.contains(obj))
+                throw new IllegalStateException("该对象已通过批量插入写入,不能再次登记为待批量插入;如需再写一行,请创建新的对象实例.");
+            if (this.pendingBatchInsertStates.contains(obj)) continue;
+
+            //②已被作为新对象跟踪则先摘除 避免同一次saveChanges既走单条又走批量
+            if (this.newObjects != null) {
+                ObjectHouse newHouse = this.newObjects.remove(obj);
+                if (newHouse != null) this.objectHouses.remove(newHouse);
+            }
+
+            //③标识已存在(旧对象集合/已批量插入登记簿)则抛
+            try {
+                ObjectKey key = ObjectSystemVisitor.getObjectKey(obj, objectType);
+                if ((this.oldObjects != null && this.oldObjects.containsKey(key)) ||
+                        this.oldPendingBatchInserts.containsKey(key))
+                    throw new IllegalStateException("该对象(或同标识的对象)已存在于对象上下文中,不能作为新对象批量插入.");
+            } catch (IllegalArgumentException ignored) {
+                //标识属性值为空 不可能是已持久化的对象 放行
+            }
+
+            this.pendingBatchInsertStates.add(obj);
+            entry.objects.add(obj);
+        }
+    }
+
+    /**
+     * 检查对象是否已通过批量插入写入 是则禁止再次附加 避免重复插入
+     *
+     * @param obj 要检查的对象
+     */
+    private void ensureNotBatchInserted(Object obj) {
+        if (obj == null) return;
+
+        //①实例级:同一个实例写过就不再允许附加
+        if (this.insertedBatchInsertStates.contains(obj))
+            throw new IllegalStateException("该对象已通过批量插入写入,不能再次附加到对象上下文;如需再写一行,请创建新的对象实例.");
+
+        //②标识级:换个实例承载同一行也拦得住(前提是标识已回填)
+        ObjectType objectType = this.model.getObjectType(obj.getClass());
+        if (objectType instanceof EntityType)
+            try {
+                ObjectKey key = ObjectSystemVisitor.getObjectKey(obj, (EntityType) objectType);
+                if (this.oldPendingBatchInserts.containsKey(key))
+                    throw new IllegalStateException("该对象标识对应的行已通过批量插入写入,不能再次附加;如需再写一行,请修改标识或创建新的对象实例.");
+            } catch (IllegalArgumentException ignored) {
+                //标识为空 新对象 放行
+            }
+    }
+
+    /**
+     * 以旧对象身份附加时撤掉批量插入的检测登记:这一行现在有了正式的对象仓
+     *
+     * @param obj 要附加的对象
+     */
+    private void removeOldPendingBatchInsert(Object obj) {
+        ObjectType objectType = this.model.getObjectType(obj.getClass());
+        if (!(objectType instanceof EntityType)) return;
+        try {
+            this.oldPendingBatchInserts.remove(ObjectSystemVisitor.getObjectKey(obj, (EntityType) objectType));
+        } catch (IllegalArgumentException ignored) {
+            //标识为空 不可能登记过
+        }
+    }
+
+    /**
+     * 把BatchInsertResult里的标识按顺序回填到对象的键属性(仅Auto/PerRow会带回标识)
+     *
+     * @param objectType 对象类型
+     * @param objects    对象集合
+     * @param result     批量插入结果
+     */
+    private void backfillIdentities(ObjectType objectType, List<Object> objects, BatchInsertResult result) {
+        if (result == null || result.getIdentities() == null || result.getIdentities().isEmpty()) return;
+        if (!(objectType instanceof EntityType)) return;
+        EntityType entityType = (EntityType) objectType;
+        if (!entityType.getKeyIsSelfIncreased() || entityType.getKeyAttributes().isEmpty()) return;
+        if (result.getIdentities().size() != objects.size())
+            throw new IllegalStateException("批量插入返回的标识数量与对象数量不一致,无法回填主键.");
+
+        String keyName = entityType.getKeyAttributes().get(0);
+        for (int i = 0; i < objects.size(); i++)
+            ObjectSystemVisitor.setValue(objects.get(i), entityType, keyName, result.getIdentities().get(i));
+    }
+
+    /**
+     * 把已回填标识的对象按标识登记进oldPendingBatchInserts(不进oldObjects 不参与保存)
+     *
+     * @param objectType 对象类型
+     * @param objects    对象集合
+     */
+    private void registerOldPendingBatchInserts(ObjectType objectType, List<Object> objects) {
+        if (!(objectType instanceof EntityType)) return;
+        EntityType entityType = (EntityType) objectType;
+        if (!entityType.getKeyIsSelfIncreased() || entityType.getKeyAttributes().isEmpty()) return;
+
+        for (Object obj : objects) {
+            ObjectKey key;
+            try {
+                key = ObjectSystemVisitor.getObjectKey(obj, entityType);
+            } catch (IllegalArgumentException ex) {
+                //没回填标识(None) 无从登记
+                continue;
+            }
+            if (key == null) continue;
+
+            ObjectHouse house = new ObjectHouse(this);
+            //以"旧对象"身份入册:状态Unchanged
+            house.putIn(obj, objectType, false, false);
+            this.oldPendingBatchInserts.put(key, house);
+        }
+    }
+
+    /**
      * 将对象上下文中发生更改的对象保存到数据源
      */
     public void saveChanges() {
@@ -697,6 +944,32 @@ public abstract class ObjectContext {
 
         for (ObjectHouse removeHouse : removedHouses)
             this.objectHouses.remove(removeHouse);
+
+        //处理待批量插入的对象(不参与对象仓跟踪 按登记顺序执行)
+        if (!this.pendingBatchInserts.isEmpty()) {
+            for (PendingBatchInsert entry : this.pendingBatchInserts) {
+                ObjectType objectType = this.model.getObjectType(entry.clrType);
+                BatchInsertResult result = this.configProvider.getSavingProvider()
+                        .batchInsert(objectType, entry.objects, entry.options);
+
+                //1)回填自增标识(仅Auto/PerRow;None时Identities为空)
+                this.backfillIdentities(objectType, entry.objects, result);
+
+                //2)按标识登记 供之后的检测(不进oldObjects)
+                //仅当确实取回并回填了标识时才登记:None模式下键值可能仍是0 不能当作已写入的行
+                if (entry.options.getIdentityRetrieval() != EIdentityRetrieval.None &&
+                        !result.getIdentities().isEmpty())
+                    this.registerOldPendingBatchInserts(objectType, entry.objects);
+
+                //3)实例级记名:此后attach这些实例会被拒绝
+                for (Object obj : entry.objects) {
+                    this.pendingBatchInsertStates.remove(obj);
+                    this.insertedBatchInsertStates.add(obj);
+                }
+            }
+
+            this.pendingBatchInserts.clear();
+        }
     }
 
     /**

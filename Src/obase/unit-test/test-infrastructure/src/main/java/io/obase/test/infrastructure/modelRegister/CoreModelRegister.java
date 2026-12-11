@@ -191,6 +191,16 @@ public class CoreModelRegister {
 
         //endregion
 
+        //试题与选项 用于批量插入导入场景(先插试题回填主键 再给选项设外键后插入)
+        var questionConfig = modelBuilder.entity(Question.class);
+        questionConfig.hasKeyAttribute(Question::getId).hasKeyIsSelfIncreased(true);
+        questionConfig.toTable("Question");
+
+        var questionOptionConfig = modelBuilder.entity(QuestionOption.class);
+        questionOptionConfig.hasKeyAttribute(QuestionOption::getId).hasKeyIsSelfIncreased(true);
+        questionOptionConfig.toTable("QuestionOption");
+        //试题->选项 外键questionId在选项表自身 符合推断 无需配置关联型
+
         //对应测试core.association文件夹内AssociationQueryTest/AssociationUpdateAndDeleteTest/CompositePrimaryKeyTest/SelfAssociationTest/
         //AggregatedEndTest
         //region 基础关系模型

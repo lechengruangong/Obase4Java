@@ -12,6 +12,7 @@ import io.obase.common.ActionWithOneArg;
 import io.obase.common.FunctionWithOneArg;
 import io.obase.common.FunctionWithTwoArgs;
 import io.obase.common.ObjectReferencePack;
+import io.obase.core.IBatchInsertStorageProvider;
 import io.obase.core.IMappingWorkflow;
 import io.obase.core.IStorageProvider;
 import io.obase.core.common.EIsolationLevel;
@@ -21,6 +22,8 @@ import io.obase.core.common.TransactionScope;
 import io.obase.core.expression.Expression;
 import io.obase.core.expression.LambdaExpression;
 import io.obase.core.mapping.pipeline.*;
+import io.obase.core.saving.BatchInsertOptions;
+import io.obase.core.saving.BatchInsertResult;
 import io.obase.core.odm.*;
 import org.jinq.tuples.Pair;
 
@@ -1278,6 +1281,121 @@ public class SavingProvider implements ISavingPipeline, IDeletingPipeline, IDire
                 transactionScope.close();
             }
         }
+    }
+
+    /**
+     * 批量插入一组对象
+     * 复用就地修改的"事务 + 事件 + 执行"骨架;存储提供程序不支持批量或该选项下不支持时 逐对象降级为单条插入路径
+     *
+     * @param objectType 对象类型 批次内所有对象必须同一类型
+     * @param objects    要插入的对象集合
+     * @param options    批量插入选项
+     * @return 批量插入结果(受影响行数与取回的标识)
+     */
+    public BatchInsertResult batchInsert(ObjectType objectType, List<Object> objects, BatchInsertOptions options) {
+        if (objects == null || objects.isEmpty()) return BatchInsertResult.getEmpty();
+        if (options == null) options = BatchInsertOptions.getDefault();
+
+        ObjectReferencePack<Boolean> isOutTrBegunPack = new ObjectReferencePack<>();
+        ObjectReferencePack<TransactionScope> transactionScopePack = new ObjectReferencePack<>();
+        StorageSymbol[] storageSymbols = this.prepareDirectlyChangeTransaction(objectType, isOutTrBegunPack,
+                transactionScopePack);
+        boolean isOutTrBegun = isOutTrBegunPack.realValue;
+        TransactionScope transactionScope = transactionScopePack.realValue;
+
+        try {
+            BatchInsertResult result = BatchInsertResult.getEmpty();
+            for (StorageSymbol symbol : storageSymbols) {
+                IStorageProvider storageProvider = this.storageProviders.get(symbol);
+
+                //1)每个对象触发beginSavingUnit —— MultiTenantModule在此写租户字段
+                for (Object obj : objects)
+                    if (this.beginSavingUnit != null)
+                        this.beginSavingUnit.publishEvent(new BeginSavingUnitEventArgs(this,
+                                buildTempMappingUnit(obj), EObjectStatus.Added));
+
+                //2)先问能力 再干活;不支持(或该选项下不支持)则降级
+                boolean canBatch = storageProvider instanceof IBatchInsertStorageProvider &&
+                        ((IBatchInsertStorageProvider) storageProvider).supportsBatchInsert(objectType, options);
+                if (canBatch)
+                    result = BatchInsertResult.add(result,
+                            ((IBatchInsertStorageProvider) storageProvider).batchInsert(objectType, objects, options,
+                                    args -> {
+                                        if (this.savingPreExecuteCommand != null)
+                                            this.savingPreExecuteCommand.publishEvent(args);
+                                    },
+                                    args -> {
+                                        if (this.savingPostExecuteCommand != null)
+                                            this.savingPostExecuteCommand.publishEvent(args);
+                                    }));
+                else
+                    result = BatchInsertResult.add(result, this.fallbackBatchInsert(storageProvider, objectType, objects));
+
+                if (!isOutTrBegun)
+                    storageProvider.commitTransaction();
+
+                //3)整批成功后逐对象触发endSavingUnit —— ChangeNoticeModule在此发创建通知
+                for (Object obj : objects)
+                    if (this.endSavingUnit != null)
+                        this.endSavingUnit.publishEvent(new EndSavingUnitEventArgs(this,
+                                buildTempMappingUnit(obj), EObjectStatus.Added, null));
+            }
+
+            if (transactionScope != null)
+                transactionScope.complete();
+
+            return result;
+        } catch (Exception ex) {
+            //与delete/setAttributes完全一致:回滚所有符号对应的提供程序
+            for (StorageSymbol symbol : storageSymbols)
+                this.storageProviders.get(symbol).rollbackTransaction();
+            throw ex;
+        } finally {
+            for (StorageSymbol symbol : storageSymbols)
+                if (!isOutTrBegun)
+                    this.storageProviders.get(symbol).releaseResource();
+            if (transactionScope != null)
+                transactionScope.close();
+        }
+    }
+
+    /**
+     * 为事件构造临时映射单元(不参与实际映射 仅供扩展模块读取对象与状态)
+     *
+     * @param obj 对象
+     * @return 映射单元
+     */
+    private static MappingUnit buildTempMappingUnit(Object obj) {
+        MappingUnit unit = new MappingUnit();
+        unit.addHost(obj);
+        return unit;
+    }
+
+    /**
+     * 不支持批量的存储提供程序的降级:逐条复用单条插入路径
+     *
+     * @param storageProvider 存储提供程序
+     * @param objectType      对象类型
+     * @param objects         对象集合
+     * @return 批量插入结果
+     */
+    private BatchInsertResult fallbackBatchInsert(IStorageProvider storageProvider, ObjectType objectType,
+                                                  List<Object> objects) {
+        int affected = 0;
+        for (Object obj : objects) {
+            MappingUnit unit = buildTempMappingUnit(obj);
+            IMappingWorkflow workflow = storageProvider.createMappingWorkflow();
+            unit.saveNew(workflow, this.model, args -> {
+                if (this.savingPreExecuteCommand != null)
+                    this.savingPreExecuteCommand.publishEvent(args);
+            }, args -> {
+                if (this.savingPostExecuteCommand != null)
+                    this.savingPostExecuteCommand.publishEvent(args);
+            });
+            affected++;
+        }
+
+        return new BatchInsertResult(affected);
     }
 
     /**
