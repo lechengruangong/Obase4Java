@@ -982,6 +982,13 @@ public class CoreModelRegister {
         //对应的属性
         domesticAddressConfig.attribute(DomesticAddress::getCity).hasMappingConnectionChar('_');
         domesticAddressConfig.attribute(DomesticAddress::getRegion).hasMappingConnectionChar('-');
+        //联系人 用于复杂属性为空的回归测试(ComplexAttributeNullTest)
+        var contactPersonConfig = modelBuilder.entity(ContactPerson.class);
+        contactPersonConfig.hasKeyAttribute(ContactPerson::getId).hasKeyIsSelfIncreased(true);
+        contactPersonConfig.toTable("ContactPerson");
+        //引用类型的复杂类型 需要显式注册为复杂类型(先注册再配置属性)
+        modelBuilder.complex(ContactDetail.class);
+        contactPersonConfig.attribute(ContactPerson::getContact).hasMappingConnectionChar('_');
 
         //endregion
 
