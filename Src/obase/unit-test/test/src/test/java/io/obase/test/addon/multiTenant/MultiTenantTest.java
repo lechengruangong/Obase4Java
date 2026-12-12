@@ -118,4 +118,41 @@ public class MultiTenantTest {
         assertNotNull(list);
         assertEquals(2, list.size());
     }
+
+    /**
+     * 批量插入时多租户字段同样被写入
+     */
+    @ParameterizedTest
+    @ArgumentsSource(TestCaseSourceConfigurationManager.class)
+    public void batchInsertWithMultiTenantTest(EDataSource dataSource) {
+        //设置当前用户为第0个用户
+        TenantIdCenter.setCurrentUserIndex(0);
+        String name = "批量多租户学校" + java.util.UUID.randomUUID().toString().replace("-", "");
+        try {
+            var context = ContextUtils.createAddonContext(dataSource);
+            MultiTenantSchool school = new MultiTenantSchool();
+            school.setCreateTime(LocalDateTime.now());
+            school.setEstablishmentTime(LocalDateTime.of(2020, 1, 1, 0, 0));
+            school.setIsPrime(false);
+            school.setName(name);
+            school.setSchoolType(ESchoolType.Primary);
+            //赋错误值 批量插入前会由多租户模块覆盖
+            school.setMultiTenantId(new UUID(0L, 0L));
+
+            java.util.List<MultiTenantSchool> list = new java.util.ArrayList<>();
+            list.add(school);
+            context.createSet(MultiTenantSchool.class).insertRange(list);
+            context.saveChanges();
+
+            //查询时按当前租户过滤 能查到且租户字段已被正确写入
+            MultiTenantSchool saved = context.createSet(MultiTenantSchool.class)
+                    .findFirst(p -> p.getName().equals(name)).orElse(null);
+            assertNotNull(saved);
+            assertEquals(TenantIdCenter.TenantIds.get(0), saved.getMultiTenantId());
+        } finally {
+            //物理删除本用例的数据
+            var cleanup = ContextUtils.createAddonContext(dataSource);
+            cleanup.createSet(MultiTenantSchool.class).delete(p -> p.getName().equals(name), MultiTenantSchool.class);
+        }
+    }
 }

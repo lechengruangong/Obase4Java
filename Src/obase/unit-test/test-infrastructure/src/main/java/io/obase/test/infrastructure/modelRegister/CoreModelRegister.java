@@ -90,6 +90,29 @@ public class CoreModelRegister {
         modelBuilder.ignore(AnalyserB.class);
         modelBuilder.ignore(AnalyserC.class);
         modelBuilder.ignore(Component.class);
+        //依赖注入容器与作用域测试用的服务类型 不参与建模
+        modelBuilder.ignore(ContainerTestServices.class);
+        modelBuilder.ignore(ContainerTestServices.DisposalLog.class);
+        modelBuilder.ignore(ContainerTestServices.ServiceA.class);
+        modelBuilder.ignore(ContainerTestServices.ServiceB.class);
+        modelBuilder.ignore(ContainerTestServices.Dependency.class);
+        modelBuilder.ignore(ContainerTestServices.NeedsDependency.class);
+        modelBuilder.ignore(ContainerTestServices.NeedsUnregistered.class);
+        modelBuilder.ignore(ContainerTestServices.FactoryOnly.class);
+        modelBuilder.ignore(ContainerTestServices.CyclicA.class);
+        modelBuilder.ignore(ContainerTestServices.CyclicB.class);
+        modelBuilder.ignore(ContainerTestServices.SlowSingleton.class);
+        modelBuilder.ignore(ContainerTestServices.Repository.class);
+        modelBuilder.ignore(ContainerTestServices.Tracked.class);
+        modelBuilder.ignore(ContainerTestServices.LoggedA.class);
+        modelBuilder.ignore(ContainerTestServices.LoggedB.class);
+        modelBuilder.ignore(ContainerTestServices.OuterItem.class);
+        modelBuilder.ignore(ContainerTestServices.InnerItem.class);
+        modelBuilder.ignore(ContainerTestServices.GrandchildItem.class);
+        modelBuilder.ignore(ContainerTestServices.ScopedOnly.class);
+        modelBuilder.ignore(ContainerTestServices.ScopedDisposable.class);
+        modelBuilder.ignore(ContainerTestServices.ScopedWithTransient.class);
+        modelBuilder.ignore(ContainerTestServices.SingletonNeedsScoped.class);
 
         //单独注册几个类型
         modelBuilder.registerType(School.class, Student.class);
@@ -125,6 +148,8 @@ public class CoreModelRegister {
                 .hasMaxCharNumber(255);
         //自定义精度 精度固定为(M,N) M即数据库decimal字段的最大值 MySql为65 SqlServer为38 Sqlite没有此概念 N即为HasPrecision设置的值 不能超过28
         javaBeanLikeModelConfiguration.attribute(JavaBean::getDecimalNumber).hasPrecision((byte) 5);
+        //映射到自定义的字段名 用于测试按映射字段名查找属性
+        javaBeanLikeModelConfiguration.attribute(JavaBean::getFieldMappingNumber).toField("field_mapping_number");
 
         //使用多个构造函数参数的失血模型 主键不符合推断 需要自定义属性 需要自定义构造函数
         var javaBeanWithConstructorArgsConfiguration = modelBuilder.entity(JavaBeanWithConstructorArgs.class);
@@ -165,6 +190,16 @@ public class CoreModelRegister {
         nullableJavaBeanConfiguration.hasKeyAttribute(NullableJavaBean::getIntNumber).hasKeyIsSelfIncreased(false);
 
         //endregion
+
+        //试题与选项 用于批量插入导入场景(先插试题回填主键 再给选项设外键后插入)
+        var questionConfig = modelBuilder.entity(Question.class);
+        questionConfig.hasKeyAttribute(Question::getId).hasKeyIsSelfIncreased(true);
+        questionConfig.toTable("Question");
+
+        var questionOptionConfig = modelBuilder.entity(QuestionOption.class);
+        questionOptionConfig.hasKeyAttribute(QuestionOption::getId).hasKeyIsSelfIncreased(true);
+        questionOptionConfig.toTable("QuestionOption");
+        //试题->选项 外键questionId在选项表自身 符合推断 无需配置关联型
 
         //对应测试core.association文件夹内AssociationQueryTest/AssociationUpdateAndDeleteTest/CompositePrimaryKeyTest/SelfAssociationTest/
         //AggregatedEndTest
@@ -957,6 +992,13 @@ public class CoreModelRegister {
         //对应的属性
         domesticAddressConfig.attribute(DomesticAddress::getCity).hasMappingConnectionChar('_');
         domesticAddressConfig.attribute(DomesticAddress::getRegion).hasMappingConnectionChar('-');
+        //联系人 用于复杂属性为空的回归测试(ComplexAttributeNullTest)
+        var contactPersonConfig = modelBuilder.entity(ContactPerson.class);
+        contactPersonConfig.hasKeyAttribute(ContactPerson::getId).hasKeyIsSelfIncreased(true);
+        contactPersonConfig.toTable("ContactPerson");
+        //引用类型的复杂类型 需要显式注册为复杂类型(先注册再配置属性)
+        modelBuilder.complex(ContactDetail.class);
+        contactPersonConfig.attribute(ContactPerson::getContact).hasMappingConnectionChar('_');
 
         //endregion
 

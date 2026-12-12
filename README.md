@@ -1,5 +1,7 @@
 # Obase4Java
 
+[![tests](https://img.shields.io/github/actions/workflow/status/lechengruangong/Obase4Java/maven.yml?branch=master&label=tests)](https://github.com/lechengruangong/Obase4Java/actions)
+
 本仓库为Obase在Java平台上的实现.
 
 # 如何安装

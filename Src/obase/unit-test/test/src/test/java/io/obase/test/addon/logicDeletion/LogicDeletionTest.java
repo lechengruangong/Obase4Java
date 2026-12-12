@@ -123,4 +123,50 @@ public class LogicDeletionTest {
         //有20个
         assertEquals(20, list.size());
     }
+
+    /**
+     * 批量插入的对象同样参与逻辑删除的查询过滤与逻辑删除/恢复
+     */
+    @ParameterizedTest
+    @ArgumentsSource(TestCaseSourceConfigurationManager.class)
+    public void batchInsertWithLogicDeletionTest(EDataSource dataSource) {
+        String batchNo = java.util.UUID.randomUUID().toString().replace("-", "");
+        try {
+            var context = ContextUtils.createAddonContext(dataSource);
+
+            //批量插入10个未逻辑删除的对象
+            java.util.List<LogicDeletion> objects = new java.util.ArrayList<>();
+            for (int i = 0; i < 10; i++) {
+                LogicDeletion logicDeletion = new LogicDeletion();
+                logicDeletion.setBool(false);
+                logicDeletion.setDateTime(LocalDateTime.now());
+                logicDeletion.setDecimalNumber(BigDecimal.valueOf(i));
+                logicDeletion.setIntNumber(1001 + i);
+                logicDeletion.setString(batchNo);
+                objects.add(logicDeletion);
+            }
+            context.createSet(LogicDeletion.class).insertRange(objects);
+            context.saveChanges();
+
+            //查询时自动附加逻辑删除字段的过滤条件 能查到这10个
+            assertEquals(10, context.createSet(LogicDeletion.class)
+                    .count(p -> p.getString().equals(batchNo)));
+
+            //逻辑删除前5个
+            LogicDeletionExtensions.deleteLogically(context.createSet(LogicDeletion.class),
+                    p -> p.getString().equals(batchNo) && p.getIntNumber() <= 1005, LogicDeletion.class);
+            assertEquals(5, context.createSet(LogicDeletion.class)
+                    .count(p -> p.getString().equals(batchNo)));
+
+            //恢复
+            LogicDeletionExtensions.recoveryLogically(context.createSet(LogicDeletion.class),
+                    p -> p.getString().equals(batchNo), LogicDeletion.class);
+            assertEquals(10, context.createSet(LogicDeletion.class)
+                    .count(p -> p.getString().equals(batchNo)));
+        } finally {
+            //物理删除本用例的数据 避免影响同夹具的其他用例
+            var cleanup = ContextUtils.createAddonContext(dataSource);
+            cleanup.createSet(LogicDeletion.class).delete(p -> p.getString().equals(batchNo), LogicDeletion.class);
+        }
+    }
 }

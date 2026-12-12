@@ -29,6 +29,11 @@ public class JavaBean implements IModel {
     private BigDecimal decimalNumber;
 
     /**
+     * 可空int类型数字 映射到自定义的字段名 用于测试按映射字段名查找属性
+     */
+    private Integer fieldMappingNumber;
+
+    /**
      * 时间类型
      */
     private LocalDateTime dateTime;
@@ -135,6 +140,24 @@ public class JavaBean implements IModel {
      */
     public void setDecimalNumber(BigDecimal decimalNumber) {
         this.decimalNumber = decimalNumber;
+    }
+
+    /**
+     * 可空int类型数字 映射到自定义的字段名 用于测试按映射字段名查找属性
+     *
+     * @return 可空int类型数字
+     */
+    public Integer getFieldMappingNumber() {
+        return this.fieldMappingNumber;
+    }
+
+    /**
+     * 设置可空int类型数字 映射到自定义的字段名 用于测试按映射字段名查找属性
+     *
+     * @param fieldMappingNumber 可空int类型数字
+     */
+    public void setFieldMappingNumber(Integer fieldMappingNumber) {
+        this.fieldMappingNumber = fieldMappingNumber;
     }
 
     /**

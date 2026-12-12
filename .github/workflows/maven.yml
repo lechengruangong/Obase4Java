@@ -1,23 +1,136 @@
-# Action名称
-name: Publish Maven Package
-# 设置触发器
+# 发布流程：合并到 master 后先跑全量测试，测试通过后再发布 Maven 包，并创建版本 Tag 与 GitHub Release
+# Tag 与 Release 的版本号取自 Src/obase/pom.xml 中的 revision
+# Release 标题为「版本号正式版」，内容取自 ChangeLogs/版本号.md
+name: Test, Publish and Release Maven Package
+
 on:
-  # master分支无法push 所以直接使用push来作为接受pull request的触发条件即可
+  # master 分支无法直接 push，push 事件只会在合并 PR 后触发
   push:
     branches:
       - master
+  # PR 阶段也跑同一条测试流水线，避免合并后才发现失败
+  pull_request:
   # 手动触发
   workflow_dispatch:
-# 执行步骤
+
+# 发布 Maven 包与创建 Tag/Release 都需要写权限
+permissions:
+  contents: write
+
+# 同一分支的旧运行直接取消，避免排队
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
 jobs:
-  # 用Linux构建
-  build-and-publish:
+  # 四个数据源全量测试（service 容器需要 Linux runner）
+  test:
+    name: Test (MySql / PostgreSql / SqlServer / Sqlite)
     runs-on: ubuntu-latest
+    timeout-minutes: 25
+    services:
+      mysql:
+        image: mysql:8.0
+        env:
+          MYSQL_ROOT_PASSWORD: Sql*2008
+          # Java 侧库名与 .NET 侧不同，容器直接建好这个库
+          MYSQL_DATABASE: obaseautotestjava
+        ports:
+          - 3306:3306
+        options: >-
+          --health-cmd="mysqladmin ping -h 127.0.0.1 -uroot -pSql*2008"
+          --health-interval=5s
+          --health-timeout=5s
+          --health-retries=30
+      postgres:
+        image: postgres:16
+        env:
+          POSTGRES_PASSWORD: Sql*2008
+          POSTGRES_DB: obaseautotestjava
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd="pg_isready -U postgres -d obaseautotestjava"
+          --health-interval=5s
+          --health-timeout=5s
+          --health-retries=30
+      sqlserver:
+        image: mcr.microsoft.com/mssql/server:2022-latest
+        env:
+          ACCEPT_EULA: Y
+          MSSQL_SA_PASSWORD: Sql*2008
+          MSSQL_PID: Developer
+        ports:
+          - 1433:1433
+        options: >-
+          --health-cmd="/opt/mssql-tools18/bin/sqlcmd -C -S localhost -U sa -P Sql*2008 -Q 'SELECT 1'"
+          --health-interval=10s
+          --health-timeout=5s
+          --health-retries=30
     steps:
-      # 迁出
       - name: Checkout code
         uses: actions/checkout@v7
-      # 配置环境
+
+      - name: Set up JDK 17
+        uses: actions/setup-java@v6
+        with:
+          distribution: 'zulu'
+          java-version: '17'
+          cache: maven
+
+      # MySQL / PostgreSQL 的库由容器环境变量创建，SqlServer 需要单独建库
+      - name: Create SqlServer database
+        run: |
+          docker run --rm --network host mcr.microsoft.com/mssql/server:2022-latest \
+            /opt/mssql-tools18/bin/sqlcmd -C -S 127.0.0.1 -U sa -P 'Sql*2008' \
+            -Q "IF DB_ID('obaseautotestjava') IS NULL CREATE DATABASE obaseautotestjava"
+
+      # 测试配置含明文口令且被 .gitignore 忽略，在 CI 里现场生成
+      # 路径：Src/obase/unit-test/test/src/main/resources/Obase.Test.Config.json
+      - name: Write test configuration
+        run: |
+          cat > Src/obase/unit-test/test/src/main/resources/Obase.Test.Config.json <<'JSON'
+          {
+            "MySqlUserName": "root",
+            "MySqlPassWord": "Sql*2008",
+            "MySqlConnectionString": "jdbc:mysql://127.0.0.1:3306/obaseautotestjava?characterEncoding=utf8",
+            "SqliteConnectionString": "jdbc:sqlite:/tmp/obaseautotestjava.db",
+            "SqlServerUserName": "sa",
+            "SqlServerPassWord": "Sql*2008",
+            "SqlServerConnectionString": "jdbc:sqlserver://127.0.0.1:1433;databaseName=obaseautotestjava;integratedSecurity=false;encrypt=false;trustServerCertificate=true;enableSSL=false;",
+            "PostgreSqlUserName": "postgres",
+            "PostgreSqlPassWord": "Sql*2008",
+            "PostgreSqlConnectionString": "jdbc:postgresql://localhost:5432/obaseautotestjava",
+            "NeedStructMapping": true
+          }
+          JSON
+
+      - name: Fine tune wrapper permission
+        run: chmod +x Src/obase/mvnw
+
+      - name: Test
+        run: |
+          cd Src/obase
+          ./mvnw -B test
+
+      - name: Upload test results
+        if: always()
+        uses: actions/upload-artifact@v6
+        with:
+          name: java-test-results
+          path: 'Src/obase/unit-test/test/target/surefire-reports/**'
+          if-no-files-found: ignore
+
+  # 发布：测试通过后才执行；PR 上不发布
+  build-and-publish:
+    name: Deploy to Maven Central
+    needs: test
+    if: github.event_name != 'pull_request'
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v7
+
       - name: Set up Apache Maven Central
         uses: actions/setup-java@v6
         with:
@@ -28,13 +141,14 @@ jobs:
           server-password: SERVER_PASSWORD
           gpg-private-key: ${{ secrets.GPG_SECRET }}
           gpg-passphrase: GPG_PASSPHRASE
-      # 打印构建工具版本 便于排查发布环境差异
+
       - name: Show toolchain versions
         run: |
           cd Src
           cd obase
           ./mvnw -v
-      # 发布 使用 Maven Wrapper 固定 Maven 版本 避免 runner 镜像升级 Maven 影响发布
+
+      # 测试已在 test job 完成，这里跳过测试，避免重复跑一遍全量用例
       - name: Publish to Apache Maven Central
         run: |
           cd Src
@@ -44,3 +158,53 @@ jobs:
           SERVER_USERNAME: ${{ secrets.SERVER_USERNAME }}
           SERVER_PASSWORD: ${{ secrets.SERVER_PASSWORD }}
           GPG_PASSPHRASE: ${{ secrets.GPG_PASSWORD }}
+
+  # 合并到 master 且发布成功后，打版本 Tag 并创建 GitHub Release
+  create-release:
+    name: Create tag and GitHub Release
+    needs: build-and-publish
+    if: github.event_name == 'push' && github.ref == 'refs/heads/master'
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v7
+
+      - name: Read version
+        id: version
+        run: |
+          VERSION="$(grep -oP '(?<=<revision>)[^<]+' Src/obase/pom.xml | head -n1)"
+          if [ -z "$VERSION" ]; then
+            echo "未能从 Src/obase/pom.xml 读取 revision" >&2
+            exit 1
+          fi
+          echo "version=$VERSION" >> "$GITHUB_OUTPUT"
+
+      - name: Ensure changelog exists
+        run: |
+          VERSION="${{ steps.version.outputs.version }}"
+          test -f "ChangeLogs/${VERSION}.md" || {
+            echo "缺少 ChangeLogs/${VERSION}.md，无法生成 Release 内容" >&2
+            exit 1
+          }
+
+      - name: Create tag and release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          VERSION="${{ steps.version.outputs.version }}"
+          if gh release view "$VERSION" >/dev/null 2>&1; then
+            echo "Release $VERSION 已存在，跳过创建"
+            exit 0
+          fi
+          if git ls-remote --tags origin "refs/tags/$VERSION" | grep -q .; then
+            # Tag 已存在（例如上次只删除了 Release），直接在该 Tag 上创建 Release
+            gh release create "$VERSION" \
+              --title "${VERSION}正式版" \
+              --notes-file "ChangeLogs/${VERSION}.md"
+          else
+            # Tag 不存在时，在本次合并提交上创建 Tag 和 Release
+            gh release create "$VERSION" \
+              --title "${VERSION}正式版" \
+              --notes-file "ChangeLogs/${VERSION}.md" \
+              --target "$GITHUB_SHA"
+          fi

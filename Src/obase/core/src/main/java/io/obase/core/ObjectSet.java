@@ -17,6 +17,7 @@ import io.obase.core.odm.PrimitiveType;
 import io.obase.core.odm.StructuralType;
 import io.obase.core.query.QueryExpressionParser;
 import io.obase.core.query.QueryProvider;
+import io.obase.core.saving.BatchInsertOptions;
 
 import java.io.Serializable;
 import java.lang.reflect.Array;
@@ -129,7 +130,12 @@ public class ObjectSet<T> implements ObaseStream<T> {
     /**
      * 将指定的对象作为新对象附加到对象上下文
      *
+     * <p>附加后对象处于“新增”状态，调用 saveChanges 时会被插入数据源。</p>
+     * <p>对象已在上下文中（无论是新对象还是查询得到的旧对象）时不会重复附加，本方法可重复调用。</p>
+     * <p>本方法不会把传入的实例替换为代理对象（代理对象只由 create 方法创建），因此普通实例的属性修改不会触发对象更改事件；对象类型实现了 IIntervene 接口时除外。</p>
+     *
      * @param obj 要附加的对象
+     * @throws IllegalArgumentException 对象类型未在对象数据模型中注册
      */
     public void attach(T obj) {
         if (!this.objectContext.attached(obj)) {
@@ -142,7 +148,10 @@ public class ObjectSet<T> implements ObaseStream<T> {
 
     /**
      * 使用无参构造函数创建对象的新实例并附加到上下文
-     * 默认使用HasNewInstanceConstructor配置的新实例构造函数 未配置时使用HasConstructor配置的构造函数
+     * 默认使用 HasNewInstanceConstructor 配置的新实例构造函数，未配置时使用 HasConstructor 配置的构造函数
+     *
+     * <p>返回的实例是代理对象：属性赋值可被上下文感知，从而支持对象更改通知；调用 saveChanges 后对象转为旧对象并被后续查询复用。</p>
+     * <p>新对象与直接创建后调用 attach 的对象等价，区别仅在于 create 返回的是代理对象。</p>
      *
      * @param typeClass 类型
      * @return 创建出的对象
@@ -160,8 +169,10 @@ public class ObjectSet<T> implements ObaseStream<T> {
     }
 
     /**
-     * 使用参数创建对象的新实例并附加到上下文
-     * 默认使用HasNewInstanceConstructor配置的新实例构造函数 未配置时使用HasConstructor配置的构造函数
+     * 使用带参数的构造函数创建对象的新实例并附加到上下文
+     * 默认使用 HasNewInstanceConstructor 配置的新实例构造函数，未配置时使用 HasConstructor 配置的构造函数
+     *
+     * <p>返回的实例是代理对象，与无参重载的行为一致，区别仅在于构造对象时使用 parameter 作为构造函数的实参。</p>
      *
      * @param typeClass 类型
      * @param parameter 构造函数参数
@@ -180,7 +191,12 @@ public class ObjectSet<T> implements ObaseStream<T> {
     }
 
     /**
-     * 将指定的对象标记为已删除。（标记删除（SaveChanges时才真正删除））
+     * 将指定的对象标记为已删除
+     *
+     * <p>本方法只打删除标记，调用 saveChanges 时才真正从数据源删除。</p>
+     * <p>仅对上下文中已存在的旧对象（查询得到或按旧对象附加的对象）生效；对象不在上下文中时不执行任何操作。</p>
+     * <p>对象类型为关联型时，会级联删除该关联型聚合的关联端对象。</p>
+     * <p>注意：对通过 create 创建或 attach 附加的新对象调用本方法不会撤销附加，对象仍会在 saveChanges 时被插入。</p>
      *
      * @param obj 要标记为已删除的对象
      */
@@ -189,7 +205,10 @@ public class ObjectSet<T> implements ObaseStream<T> {
     }
 
     /**
-     * 根据传入的筛选条件即时删除对象 等同于Delete方法
+     * 根据传入的筛选条件即时删除对象 等同于 delete 方法
+     *
+     * <p>本方法等价于 delete，保留此名称为与“标记删除”的 remove 相区分。</p>
+     * <p>注意：此方法不会探测关联对象，仅删除符合条件的当前对象集合内对象，不会有对象追踪也不会处理关联对象。</p>
      *
      * @param filterExpression 表达式
      * @param clazz            类型
@@ -202,7 +221,11 @@ public class ObjectSet<T> implements ObaseStream<T> {
     /**
      * 根据传入的筛选条件即时删除对象
      *
-     * @param filterExpression 表达式
+     * <p>与标记删除的 remove 不同，本方法立即生成并执行 DELETE 语句，无需调用 saveChanges，也不经过对象上下文跟踪。</p>
+     * <p>注意：此方法不会探测关联对象，仅删除符合条件的当前对象集合内对象，不会有对象追踪也不会处理关联对象。</p>
+     * <p>上下文中已加载的对象不会随删除而刷新，仍可能保留在上下文中；若类型分布到多个数据源，会逐个数据源执行并在需要时启用事务。</p>
+     *
+     * @param filterExpression 表达式，为空时不执行任何删除并返回 0
      * @param clazz            类型
      * @return 受影响的行数
      */
@@ -221,10 +244,15 @@ public class ObjectSet<T> implements ObaseStream<T> {
     /**
      * 为符合条件的对象的属性即时设置新值
      *
-     * @param newValues        存储属性新值的键值对集合，其中键为属性名称，值为属性的新值
-     * @param filterExpression 筛选条件
+     * <p>本方法就地修改：直接生成并执行 UPDATE 语句，无需先查询对象，也无需调用 saveChanges。</p>
+     * <p>就地修改不经过对象上下文跟踪，不会触发对象更改事件；上下文中已加载的对象不会被同步为新值，需要自行刷新或重新查询。</p>
+     * <p>键可以是属性名称，也可以是属性映射到的字段名称（由 toField 配置）；不允许修改自增主键。</p>
+     *
+     * @param newValues        存储属性新值的键值对集合，其中键为属性名称或映射字段名称，值为属性的新值
+     * @param filterExpression 筛选条件，为空时不执行任何更新并返回 0
      * @param clazz            类型
      * @return 受影响的行数
+     * @throws IllegalArgumentException 键无法与对象类型中的属性对应，或试图修改自增主键
      */
     public int setAttributes(Map<String, Object> newValues, SerializedPredicate<T> filterExpression, Class<T> clazz) {
         LambdaTranslator translator = new LambdaTranslator();
@@ -239,12 +267,18 @@ public class ObjectSet<T> implements ObaseStream<T> {
     }
 
     /**
-     * 为符合条件的对象的属性即时设置新值，其中新值为原值加上增量值。属性必须为数值类型。
+     * 为符合条件的对象的属性即时设置新值，其中新值为原值加上增量值
      *
-     * @param newValues        存储增量值的键值对集合，其中键为属性名称，值为增量值
-     * @param filterExpression 筛选条件
+     * <p>本方法就地修改：直接生成并执行 UPDATE 语句（形如 field = field + 参数，增量值以参数形式传入），无需先查询对象，也无需调用 saveChanges。</p>
+     * <p>就地修改不经过对象上下文跟踪，不会触发对象更改事件；上下文中已加载的对象不会被同步；不探测、不处理关联对象。</p>
+     * <p>键可以是属性名称，也可以是属性映射到的字段名称（由 toField 配置）；不允许对自增主键做增量。</p>
+     * <p>属性必须为原生类型或包装类型，否则无法构造增量表达式。</p>
+     *
+     * @param newValues        存储增量值的键值对集合，其中键为属性名称或映射字段名称，值为增量值
+     * @param filterExpression 筛选条件，为空时不执行任何更新并返回 0
      * @param clazz            类型
      * @return 受影响的行数
+     * @throws IllegalArgumentException 键无法与对象类型中的属性对应、属性不是数值类型，或试图对自增主键做增量
      */
     public int increaseAttributes(Map<String, Object> newValues, SerializedPredicate<T> filterExpression, Class<T> clazz) {
         LambdaTranslator translator = new LambdaTranslator();
@@ -256,6 +290,31 @@ public class ObjectSet<T> implements ObaseStream<T> {
 
         //设值值
         return this.objectContext.getConfigProvider().getSavingProvider().increaseAttributes(this.objectContext.getModel().getObjectType(clazz), expression, newValues);
+    }
+
+    /**
+     * 将一组对象登记为待批量插入 对象不进入对象仓 不参与变更跟踪 实际插入在下次saveChanges时执行
+     * <p>注意:此方法不进行对象跟踪 不探测关联对象 不处理伴随关联(隐式关联表) 不会触发查询/延迟加载</p>
+     * <p>插入成功后对象状态保持不变 也不会转入跟踪 但会登记进对象上下文供后续检测 为避免重复插入:对象若已被本上下文跟踪 登记时会先从对象仓摘除;写入成功后这些实例会被标记为"已批量插入" 此后attach它们会抛IllegalStateException 重复登记会被跳过</p>
+     * <p>自增主键:options.getIdentityRetrieval()为Auto或PerRow时 插入成功后会回填到对象的键属性(可在同一上下文内直接用于给子对象设外键);默认None不回填</p>
+     *
+     * @param objects 要登记的对象集合 批次内所有对象的类型必须完全相同
+     */
+    public void insertRange(List<T> objects) {
+        this.insertRange(objects, null);
+    }
+
+    /**
+     * 将一组对象登记为待批量插入
+     *
+     * @param objects 要登记的对象集合 批次内所有对象的类型必须完全相同
+     * @param options 批量插入选项 为null时使用默认值
+     */
+    public void insertRange(List<T> objects, BatchInsertOptions options) {
+        if (objects == null) throw new IllegalArgumentException("objects不能为空");
+        List<Object> values = new ArrayList<>(objects.size());
+        values.addAll(objects);
+        this.objectContext.registerBatchInsert(this.typeClass, values, options);
     }
 
     /**

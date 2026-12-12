@@ -32,7 +32,7 @@ public class SqlAliasShortenerTest {
      * 规则生成的别名（下划线前缀）一律缩短为"前缀+哈希"，总长度40以下。
      */
     @Test
-    public void shorten_RuleAlias_IsShortenedWithinFortyChars() {
+    public void shortenRuleAliasIsShortenedWithinFortyChars() {
         String[] aliases = {"_Order_Items_Price", "_Student", "_" + "a".repeat(100)};
         for (String alias : aliases) {
             String shortAlias = SqlAliasShortener.shorten(alias);
@@ -46,7 +46,7 @@ public class SqlAliasShortenerTest {
      * 非规则名称（无下划线前缀）保持原样。
      */
     @Test
-    public void shorten_PlainName_KeepsOriginal() {
+    public void shortenPlainNameKeepsOriginal() {
         String[] names = {"price", "Name", "Student", "t1", "OTB_Col", "obaseOrderCol0"};
         for (String name : names)
             assertEquals(name, SqlAliasShortener.shorten(name), name);
@@ -56,7 +56,7 @@ public class SqlAliasShortenerTest {
      * 同一原始别名在多次调用中产生相同结果（确定性），且映射字典缓存生效。
      */
     @Test
-    public void shorten_IsDeterministic() {
+    public void shortenIsDeterministic() {
         String alias = "_ThisIsAVeryLongAliasNameThatExceedsTheLimitForSure_Order_Items";
         String first = SqlAliasShortener.shorten(alias);
         String second = SqlAliasShortener.shorten(alias);
@@ -68,7 +68,7 @@ public class SqlAliasShortenerTest {
      * 缩短是幂等的：对已缩短的别名再次缩短结果不变。
      */
     @Test
-    public void shorten_IsIdempotent() {
+    public void shortenIsIdempotent() {
         String alias = "_ThisIsAVeryLongAliasNameThatExceedsTheLimitForSure_Order_Items";
         String once = SqlAliasShortener.shorten(alias);
         assertEquals(once, SqlAliasShortener.shorten(once));
@@ -78,7 +78,7 @@ public class SqlAliasShortenerTest {
      * 不同的原始别名产生不同的短别名。
      */
     @Test
-    public void shorten_DifferentAliases_ProduceDifferentResults() {
+    public void shortenDifferentAliasesProduceDifferentResults() {
         List<String> aliases = new ArrayList<>();
         for (int i = 0; i < 200; i++) {
             String alias = "_" + i + "_SomeVeryLongElementName_" + i + "_AnotherVeryLongElementName_" + i;
@@ -92,7 +92,7 @@ public class SqlAliasShortenerTest {
      * 空别名与null保持原样。
      */
     @Test
-    public void shorten_NullOrEmpty_ReturnsOriginal() {
+    public void shortenNullOrEmptyReturnsOriginal() {
         assertNull(SqlAliasShortener.shorten(null));
         assertEquals("", SqlAliasShortener.shorten(""));
     }
@@ -101,7 +101,7 @@ public class SqlAliasShortenerTest {
      * 替换器：识别双引号、反引号、方括号及裸标识符并替换白名单中的别名。
      */
     @Test
-    public void replace_QuotedAndBareIdentifiers_AreReplaced() {
+    public void replaceQuotedAndBareIdentifiersAreReplaced() {
         String alias = "_Order_Items";
         String shortAlias = SqlAliasShortener.shorten(alias);
         Set<String> aliases = new HashSet<>();
@@ -123,7 +123,7 @@ public class SqlAliasShortenerTest {
      * 替换器：跳过单引号字符串字面量。
      */
     @Test
-    public void replace_StringLiteral_IsNotReplaced() {
+    public void replaceStringLiteralIsNotReplaced() {
         String alias = "_Order_Items";
         Set<String> aliases = new HashSet<>();
         aliases.add(alias);
@@ -135,7 +135,7 @@ public class SqlAliasShortenerTest {
      * 替换器：不做子串替换，且白名单外的标识符（如真实表名）不替换。
      */
     @Test
-    public void replace_NoSubstringOrNonAliasReplacement() {
+    public void replaceNoSubstringOrNonAliasReplacement() {
         String alias = "_Order_Items";
         String shortAlias = SqlAliasShortener.shorten(alias);
         Set<String> aliases = new HashSet<>();
@@ -154,7 +154,7 @@ public class SqlAliasShortenerTest {
      * Sql生成侧集成：QuerySql渲染Sql后，规则别名被统一替换为短别名。
      */
     @Test
-    public void querySqlRender_RuleAliases_AreReplaced() {
+    public void querySqlRenderRuleAliasesAreReplaced() {
         SimpleSource source = new SimpleSource("t_order", "_Order_Items");
         QuerySql query = new QuerySql(source);
         query.getSelectionSet().add(new Field(source, "price"), "_Order_Items_Price");
@@ -174,7 +174,7 @@ public class SqlAliasShortenerTest {
      * Sql生成侧集成：未设置别名的表名保持原样。
      */
     @Test
-    public void querySqlRender_PlainTableName_IsKept() {
+    public void querySqlRenderPlainTableNameIsKept() {
         QuerySql query = new QuerySql("t_order");
         String sql = query.toSql(EDataSource.PostgreSql);
         assertTrue(sql.contains("\"t_order\""), sql);
@@ -185,7 +185,7 @@ public class SqlAliasShortenerTest {
      * Sql生成侧集成：修改Sql（插入）的目标表名保持原样。
      */
     @Test
-    public void changeSqlRender_InsertTarget_IsKept() {
+    public void changeSqlRenderInsertTargetIsKept() {
         ChangeSql change = new ChangeSql("t_order", EChangeType.Insert);
         change.overwriteField("price", 100);
         String sql = change.toSql(EDataSource.SqlServer);

@@ -10,6 +10,7 @@ package io.obase.providers.sql;
 
 import io.obase.common.ActionWithOneArg;
 import io.obase.common.ObjectReferencePack;
+import io.obase.core.IBatchInsertStorageProvider;
 import io.obase.core.IMappingWorkflow;
 import io.obase.core.IStorageProvider;
 import io.obase.core.SubTreeEvaluator;
@@ -26,9 +27,15 @@ import io.obase.core.query.OpExecutor;
 import io.obase.core.query.QueryContext;
 import io.obase.core.query.QueryOp;
 import io.obase.core.query.oop.OopPipelineBuilder;
+import io.obase.core.saving.BatchInsertMetadata;
+import io.obase.core.saving.BatchInsertOptions;
+import io.obase.core.saving.BatchInsertResult;
+import io.obase.core.saving.EIdentityRetrieval;
 import io.obase.core.saving.IAmbientTransactionable;
 import io.obase.core.saving.ITransactionable;
 import io.obase.core.saving.NothingUpdatedException;
+import io.obase.providers.sql.common.BatchInsertChunkSizeResolver;
+import io.obase.providers.sql.common.IdentityRetriever;
 import io.obase.providers.sql.common.SqlUtils;
 import io.obase.providers.sql.rop.*;
 import io.obase.providers.sql.sqlobject.*;
@@ -48,7 +55,8 @@ import java.util.stream.Collectors;
  * (2)执行运算管道，然后从关系运算上下文取出QuerySql，执行Sql语句；
  * (3)使用结果读取器（Query.Rop.ResultReader）工厂生产相应读取器，从Sql执行结果中读取对象实例，参见顺序图“Rop/查询执行器/执行查询”。
  */
-public class SqlStorageProvider implements ITransactionable, IStorageProvider, IAmbientTransactionable {
+public class SqlStorageProvider implements ITransactionable, IStorageProvider, IAmbientTransactionable,
+        IBatchInsertStorageProvider {
 
     /**
      * SQL语句执行器
@@ -145,22 +153,16 @@ public class SqlStorageProvider implements ITransactionable, IStorageProvider, I
     public int setAttributes(ObjectType objType, LambdaExpression filterExpression, Map<String, Object> newValues, ActionWithOneArg<PreExecuteCommandEventArgs> preExecutionCallback, ActionWithOneArg<PostExecuteCommandEventArgs> postExecutionCallback) {
         //检查传入的集合
         for (String valuePair : newValues.keySet()) {
-            //无法找到对应的属性名称
-            if (objType.getAttributes().stream().allMatch(p -> (!Objects.equals(p.getTargetField(), valuePair) && !p.getTargetField().toLowerCase().equals(valuePair.toLowerCase(Locale.ROOT)))))
-                throw new IllegalArgumentException("映射集合中的Key无法与对象中任意属性相对应");
+            //无法找到对应的属性 键可以是属性名称 也可以是映射字段名
+            if (findAttribute(objType, valuePair) == null)
+                throw new IllegalArgumentException("映射集合中的" + valuePair + "无法与对象中任意属性相对应");
             //要改动的属性名称为自增主键
-            if (objType instanceof EntityType) {
-                EntityType entityType = (EntityType) objType;
-                if (entityType.getKeyFields().stream().anyMatch(p -> (Objects.equals(p, valuePair) || p.equals(valuePair.toLowerCase(Locale.ROOT)))) && entityType.getKeyIsSelfIncreased())
-                    throw new IllegalArgumentException("不能更改自增主键的值");
-            }
+            checkKeyIsSelfIncreased(objType, valuePair);
         }
 
         List<IFieldSetter> setters = new ArrayList<>();
         for (String key : newValues.keySet()) {
-            Attribute attribute = objType.getAttribute(key);
-            if (attribute == null)
-                attribute = objType.getAttributes().stream().filter(p -> p.getTargetField().equalsIgnoreCase(key)).findFirst().orElse(null);
+            Attribute attribute = findAttribute(objType, key);
             if (attribute == null)
                 throw new IllegalArgumentException("映射集合中的" + key + "无法找到对应的属性");
             IFieldSetter set = SqlUtils.getFieldSetter(attribute.getDataType(), attribute.getTargetField(), newValues.get(key), false, null);
@@ -186,22 +188,21 @@ public class SqlStorageProvider implements ITransactionable, IStorageProvider, I
     public int increaseAttributes(ObjectType objType, LambdaExpression filterExpression, Map<String, Object> increaseValues, ActionWithOneArg<PreExecuteCommandEventArgs> preExecutionCallback, ActionWithOneArg<PostExecuteCommandEventArgs> postExecutionCallback) {
         //检查传入的集合
         for (String valuePair : increaseValues.keySet()) {
+            //无法找到对应的属性 键可以是属性名称 也可以是映射字段名
+            if (findAttribute(objType, valuePair) == null)
+                throw new IllegalArgumentException("映射集合中的" + valuePair + "无法与对象中任意属性相对应");
             //要改动的属性名称为自增主键
-            if (objType instanceof EntityType) {
-                EntityType entityType = (EntityType) objType;
-                if (entityType.getKeyFields().stream().anyMatch(p -> (Objects.equals(p, valuePair) || p.equals(valuePair.toLowerCase(Locale.ROOT)))) && entityType.getKeyIsSelfIncreased())
-                    throw new IllegalArgumentException("不能更改自增主键的值");
-            }
-            //无法找到对应的属性名称
-            if (objType.getAttributes().stream().allMatch(p -> (!Objects.equals(p.getTargetField(), valuePair) && !p.getTargetField().toLowerCase().equals(valuePair.toLowerCase(Locale.ROOT)))))
-                throw new IllegalArgumentException("映射集合中的Key无法与对象中任意属性相对应");
+            checkKeyIsSelfIncreased(objType, valuePair);
         }
 
         List<IFieldSetter> setters = new ArrayList<>();
         for (String key : increaseValues.keySet()) {
-            Attribute attribute = objType.getAttribute(key);
-            if (!attribute.getDataType().isPrimitive())
-                throw new IllegalArgumentException("无法为非值类型创建增量字段设值器");
+            Attribute attribute = findAttribute(objType, key);
+            if (attribute == null)
+                throw new IllegalArgumentException("映射集合中的" + key + "无法找到对应的属性");
+            //增量只支持基础类型与包装类型
+            if (!isValueType(attribute.getDataType()))
+                throw new IllegalArgumentException("无法为非值类型" + key + "创建增量字段设值器");
             IFieldSetter set = SqlUtils.getFieldSetter(attribute.getDataType(), attribute.getTargetField(), increaseValues.get(key), true, null);
             setters.add(set);
         }
@@ -209,6 +210,46 @@ public class SqlStorageProvider implements ITransactionable, IStorageProvider, I
         ChangeSql sql = this.getChangeSql(objType, filterExpression, setters);
 
         return this.executeSql(preExecutionCallback, postExecutionCallback, sql);
+    }
+
+    /**
+     * 按属性名称或映射字段名查找属性
+     *
+     * @param objType 要在其中查找属性的对象类型
+     * @param key     属性名称或映射字段名
+     * @return 找到的属性 找不到返回null
+     */
+    private static Attribute findAttribute(ObjectType objType, String key) {
+        //属性名称优先 其次是映射字段名
+        Attribute attribute = objType.getAttribute(key);
+        if (attribute == null) attribute = objType.findAttributeByTargetField(key);
+        if (attribute == null) throw new IllegalArgumentException("映射集合中的" + key + "无法与对象中任意属性相对应");
+        return attribute;
+    }
+
+    /**
+     * 检查要改动的属性是否为自增主键
+     *
+     * @param objType 要检查的对象类型
+     * @param key     属性名称或映射字段名
+     */
+    private static void checkKeyIsSelfIncreased(ObjectType objType, String key) {
+        if (!(objType instanceof EntityType)) return;
+        EntityType entityType = (EntityType) objType;
+        if (entityType.getKeyIsSelfIncreased() && (entityType.getKeyAttributes().contains(key) || entityType.getKeyFields().contains(key)))
+            throw new IllegalArgumentException("不能更改自增主键" + key + "的值");
+    }
+
+    /**
+     * 判断数据类型是否为值类型 即基础类型或包装类型
+     *
+     * @param dataType 数据类型
+     * @return 是否为值类型
+     */
+    private static boolean isValueType(Class<?> dataType) {
+        if (dataType == null) return false;
+        return dataType.isPrimitive() || Number.class.isAssignableFrom(dataType)
+                || dataType == Boolean.class || dataType == Character.class;
     }
 
     /**
@@ -278,6 +319,159 @@ public class SqlStorageProvider implements ITransactionable, IStorageProvider, I
         return affectCount;
     }
 
+
+    /**
+     * 指示当前存储提供程序在该对象类型与选项下是否支持批量插入
+     * 返回false时上层走降级路径(逐对象单条插入) 不视为错误
+     *
+     * @param objectType 对象类型
+     * @param options    批量插入选项
+     * @return 支持时为true
+     */
+    @Override
+    public boolean supportsBatchInsert(ObjectType objectType, BatchInsertOptions options) {
+        EDataSource sourceType = this.sqlExecutor.getSourceType();
+        //Oracle第一批不做多行VALUES与多语句批量
+        if (sourceType == EDataSource.Oracle || sourceType == EDataSource.Oledb ||
+                sourceType == EDataSource.Other) return false;
+        //PerRow在SqlServer上无法把OUTPUT串成独立语句 走降级
+        if (options != null && options.getIdentityRetrieval() == EIdentityRetrieval.PerRow &&
+                !IdentityRetriever.supportsPerRowInCommand(sourceType)) return false;
+        return true;
+    }
+
+    /**
+     * 执行批量插入
+     *
+     * @param objectType           对象类型 批次内所有对象的类型必须完全相同
+     * @param objects              要插入的对象集合
+     * @param options              批量插入选项
+     * @param preexecutionCallback 执行存储指令前回调的方法
+     * @param postexecutionCallback 执行存储指令后回调的方法
+     * @return 批量插入结果
+     */
+    @Override
+    public BatchInsertResult batchInsert(ObjectType objectType, List<Object> objects, BatchInsertOptions options,
+                                         ActionWithOneArg<PreExecuteCommandEventArgs> preexecutionCallback,
+                                         ActionWithOneArg<PostExecuteCommandEventArgs> postexecutionCallback) {
+        if (objects == null || objects.isEmpty()) return BatchInsertResult.getEmpty();
+        if (options == null) options = BatchInsertOptions.getDefault();
+
+        EDataSource sourceType = this.sqlExecutor.getSourceType();
+        //能力检查:上层应先调supportsBatchInsert 这里再兜一次 防止误用
+        if (!this.supportsBatchInsert(objectType, options))
+            throw new UnsupportedOperationException(sourceType + "在该选项下不支持批量插入,应走降级路径.");
+
+        BatchInsertMetadata metadata = BatchInsertMetadata.create(objectType);
+        if (metadata.getColumns().isEmpty())
+            throw new IllegalStateException(objectType.getName() + "没有可参与插入的字段.");
+
+        boolean needIdentity = metadata.getHasSelfIncreasedKey() &&
+                options.getIdentityRetrieval() != EIdentityRetrieval.None;
+        boolean isPerRow = options.getIdentityRetrieval() == EIdentityRetrieval.PerRow;
+        int rowsPerChunk = BatchInsertChunkSizeResolver.resolve(sourceType, metadata.getColumns().size(),
+                options.getMaxRowsPerStatement());
+
+        List<String> columns = new ArrayList<>(metadata.getColumns().size());
+        for (int i = 0; i < metadata.getColumns().size(); i++)
+            columns.add(metadata.getColumns().get(i).getTargetField());
+
+        List<Object> identities = new ArrayList<>();
+        for (int offset = 0; offset < objects.size(); offset += rowsPerChunk) {
+            int chunkCount = Math.min(rowsPerChunk, objects.size() - offset);
+            List<IFieldSetter[]> rows = new ArrayList<>(chunkCount);
+            for (int i = 0; i < chunkCount; i++) {
+                Object obj = objects.get(offset + i);
+                IFieldSetter[] setters = new IFieldSetter[metadata.getColumns().size()];
+                for (int j = 0; j < metadata.getColumns().size(); j++) {
+                    Object value = metadata.getColumns().get(j).getValueGetter().apply(obj);
+                    setters[j] = SqlUtils.getFieldSetter(value == null ? null : value.getClass(),
+                            metadata.getColumns().get(j).getTargetField(), value, false, "");
+                }
+                rows.add(setters);
+            }
+
+            String returningColumn = needIdentity && !isPerRow && IdentityRetriever.supportsExact(sourceType)
+                    ? metadata.getKeyTargetField() : null;
+            SqlBase sql = isPerRow
+                    ? new PerRowBatchInsertSql(metadata.getTargetTable(), columns, rows,
+                    IdentityRetriever.perRowIdentitySql(sourceType))
+                    : new BatchInsertSql(metadata.getTargetTable(), columns, rows, returningColumn);
+
+            if (preexecutionCallback != null)
+                preexecutionCallback.invoke(new PreExecuteCommandEventArgs(sql, this));
+            StopWatch watch = new StopWatch();
+            watch.start();
+            try {
+                ObjectReferencePack<List<DataParameter>> sqlParameters = new ObjectReferencePack<>();
+                sqlParameters.realValue = new ArrayList<>();
+                String sqlStr = sql.toSql(sourceType, sqlParameters, this.sqlExecutor.createParameterCreator());
+                DataParameter[] parameters = sqlParameters.realValue.toArray(new DataParameter[0]);
+
+                if (isPerRow) {
+                    //逐行执行:每行一条INSERT后立即取该行标识(JDBC驱动不支持同命令多语句)
+                    for (int r = 0; r < chunkCount; r++) {
+                        List<IFieldSetter[]> singleRow = new ArrayList<>(1);
+                        singleRow.add(rows.get(r));
+                        BatchInsertSql rowSql = new BatchInsertSql(metadata.getTargetTable(), columns, singleRow,
+                                null);
+                        ObjectReferencePack<List<DataParameter>> rowParameters = new ObjectReferencePack<>();
+                        rowParameters.realValue = new ArrayList<>();
+                        String rowSqlStr = rowSql.toSql(sourceType, rowParameters,
+                                this.sqlExecutor.createParameterCreator());
+                        this.sqlExecutor.execute(rowSqlStr, rowParameters.realValue.toArray(new DataParameter[0]));
+                        Object identity = this.sqlExecutor.executeScalar(
+                                IdentityRetriever.lastIdentitySql(sourceType), new DataParameter[0]);
+                        identities.add(IdentityRetriever.convert(identity, metadata.getKeyType()));
+                    }
+                } else if (returningColumn != null) {
+                    try {
+                        //OUTPUT/RETURNING 精确取回每一行的标识
+                        ResultSet reader = this.sqlExecutor.executeReader(sqlStr, parameters);
+                        try {
+                            while (reader.next())
+                                identities.add(IdentityRetriever.convert(reader.getObject(1),
+                                        metadata.getKeyType()));
+                        } finally {
+                            try {
+                                reader.close();
+                            } catch (SQLException ignored) {
+                            }
+                        }
+                    } catch (SQLException ex) {
+                        if (sourceType != EDataSource.Sqlite) throw ex;
+                        //旧版Sqlite不支持RETURNING:退回算术反推 重新执行一次插入
+                        this.sqlExecutor.execute(sqlStr, parameters);
+                        identities.addAll(IdentityRetriever.buildByArithmetic(sourceType,
+                                this.sqlExecutor.executeScalar(IdentityRetriever.lastIdentitySql(sourceType),
+                                        new DataParameter[0]), chunkCount, metadata.getKeyType()));
+                    }
+                } else {
+                    this.sqlExecutor.execute(sqlStr, parameters);
+                    if (needIdentity && IdentityRetriever.supportsArithmetic(sourceType))
+                        identities.addAll(IdentityRetriever.buildByArithmetic(sourceType,
+                                this.sqlExecutor.executeScalar(IdentityRetriever.lastIdentitySql(sourceType),
+                                        new DataParameter[0]), chunkCount, metadata.getKeyType()));
+                }
+
+                watch.stop();
+                if (postexecutionCallback != null)
+                    postexecutionCallback.invoke(new PostExecuteCommandEventArgs(sql, this, chunkCount, null));
+            } catch (Exception ex) {
+                watch.stop();
+                if (postexecutionCallback != null)
+                    postexecutionCallback.invoke(new PostExecuteCommandEventArgs(sql, this, 0, ex));
+                if (ex instanceof RuntimeException) throw (RuntimeException) ex;
+                throw new RuntimeException(ex);
+            }
+        }
+
+        if (needIdentity && identities.size() != objects.size())
+            throw new IllegalStateException("批量插入取回的标识数量" + identities.size() +
+                    "与对象数量" + objects.size() + "不一致,无法回填主键.");
+
+        return new BatchInsertResult(identities);
+    }
 
     /**
      * 为指定的查询生成运算管道
@@ -462,7 +656,7 @@ public class SqlStorageProvider implements ITransactionable, IStorageProvider, I
     private void getSourceAndCriteria(LambdaExpression filterExpression, ObjectDataModel model, ObjectReferencePack<ISource> source, ObjectReferencePack<ICriteria> finalCriteria, Class<?> clazz) {
 
         List<ParameterExpression> parameterExpressionList = Arrays.stream(filterExpression.getParameters()).filter(ParameterExpression::getIsHost).collect(Collectors.toList());
-        if (parameterExpressionList.size() > 0)
+        if (!parameterExpressionList.isEmpty())
             clazz = parameterExpressionList.get(0).getType();
         //构造当前类型的Rop查询
         RopContext context = new RopContext(clazz, model, this.sqlExecutor.getSourceType(), null, null);

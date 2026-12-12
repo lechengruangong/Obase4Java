@@ -236,19 +236,24 @@ public abstract class TypeElement {
             inter1.forbidLazyLoading();
         }
 
-        //前置过滤，如果value实现了IEnumerable或IEnumerable<>，调用另一重载。
-        Class<?> valueType = value.getClass();
-
-        if (!valueType.equals(String.class) && Arrays.asList(valueType.getInterfaces()).contains(Iterable.class)) {
-            Iterable<Object> iEnumerableValue = (Iterable<Object>) value;
-            this.setValue(targetObj, iEnumerableValue);
+        //如果传入的value为null 则直接调用SetValue设置为null
+        if (value == null) {
+            this.valueSetter.setValue(targetObj, null);
         } else {
-            this.valueSetter.setValue(targetObj, value);
+            //前置过滤，如果value实现了IEnumerable或IEnumerable<>，调用另一重载。
+            Class<?> valueType = value.getClass();
+
+            if (!valueType.equals(String.class) && Arrays.asList(valueType.getInterfaces()).contains(Iterable.class)) {
+                Iterable<Object> iEnumerableValue = (Iterable<Object>) value;
+                this.setValue(targetObj, iEnumerableValue);
+            } else {
+                this.valueSetter.setValue(targetObj, value);
+            }
         }
 
         if (targetObj instanceof IIntervene) {
             IIntervene inter2 = (IIntervene) targetObj;
-            //禁用延迟加载（防止延迟加载期间内部访问属性又开始加载，造成死循环）
+            //启用延迟加载（防止延迟加载期间内部访问属性又开始加载，造成死循环）
             inter2.enableLazyLoading();
         }
     }
