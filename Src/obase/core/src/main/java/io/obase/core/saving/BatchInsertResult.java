@@ -5,19 +5,14 @@ import java.util.Collections;
 import java.util.List;
 
 /**
- * 批量插入的结果:受影响行数与取回的标识
+ * 批量插入的结果:取回的标识
  */
 public class BatchInsertResult {
 
     /**
      * 空结果
      */
-    private static final BatchInsertResult EMPTY = new BatchInsertResult(0, null);
-
-    /**
-     * 受影响的行数
-     */
-    private final int affectedCount;
+    private static final BatchInsertResult EMPTY = new BatchInsertResult(null);
 
     /**
      * 取回的标识(按插入顺序)
@@ -26,21 +21,17 @@ public class BatchInsertResult {
 
     /**
      * 创建批量插入结果实例
-     *
-     * @param affectedCount 受影响的行数
      */
-    public BatchInsertResult(int affectedCount) {
-        this(affectedCount, null);
+    public BatchInsertResult() {
+        this(null);
     }
 
     /**
      * 创建批量插入结果实例
      *
-     * @param affectedCount 受影响的行数
-     * @param identities    取回的标识(按插入顺序) 未取回时为空集合
+     * @param identities 取回的标识(按插入顺序) 未取回时为空集合
      */
-    public BatchInsertResult(int affectedCount, List<Object> identities) {
-        this.affectedCount = affectedCount;
+    public BatchInsertResult(List<Object> identities) {
         this.identities = identities == null ? Collections.<Object>emptyList() : identities;
     }
 
@@ -63,24 +54,13 @@ public class BatchInsertResult {
     public static BatchInsertResult add(BatchInsertResult left, BatchInsertResult right) {
         if (left == null) return right == null ? EMPTY : right;
         if (right == null) return left;
-
-        int affected = left.affectedCount + right.affectedCount;
-        if (left.identities.isEmpty()) return new BatchInsertResult(affected, right.identities);
-        if (right.identities.isEmpty()) return new BatchInsertResult(affected, left.identities);
+        if (left.identities.isEmpty()) return right;
+        if (right.identities.isEmpty()) return left;
 
         List<Object> identities = new ArrayList<>(left.identities.size() + right.identities.size());
         identities.addAll(left.identities);
         identities.addAll(right.identities);
-        return new BatchInsertResult(affected, identities);
-    }
-
-    /**
-     * 获取受影响的行数
-     *
-     * @return 受影响的行数
-     */
-    public int getAffectedCount() {
-        return this.affectedCount;
+        return new BatchInsertResult(identities);
     }
 
     /**

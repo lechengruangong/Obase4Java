@@ -48,7 +48,7 @@ public class ComplexAttributeNullTest {
      */
     @ParameterizedTest
     @ArgumentsSource(TestCaseSourceConfigurationManager.class)
-    public void saveComplexAttributeNullWritesNull(EDataSource dataSource) {
+    public void saveComplexAttributeNullWritesNullTest(EDataSource dataSource) {
         var context = ContextUtils.createContext(dataSource);
 
         ContactPerson person = new ContactPerson();
@@ -74,7 +74,7 @@ public class ComplexAttributeNullTest {
      */
     @ParameterizedTest
     @ArgumentsSource(TestCaseSourceConfigurationManager.class)
-    public void saveComplexAttributeNotNullWritesValues(EDataSource dataSource) {
+    public void saveComplexAttributeNotNullWritesValuesTest(EDataSource dataSource) {
         var context = ContextUtils.createContext(dataSource);
 
         ContactDetail detail = new ContactDetail();

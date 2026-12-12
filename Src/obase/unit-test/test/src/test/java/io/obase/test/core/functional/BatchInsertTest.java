@@ -62,7 +62,7 @@ public class BatchInsertTest {
      */
     @ParameterizedTest
     @ArgumentsSource(TestCaseSourceConfigurationManager.class)
-    public void insertRangeNotExecutedUntilSaveChangesAndNotTracked(EDataSource dataSource) {
+    public void insertRangeNotExecutedUntilSaveChangesAndNotTrackedTest(EDataSource dataSource) {
         var context = ContextUtils.createContext(dataSource);
         String batchNo = UUID.randomUUID().toString().replace("-", "");
         List<Question> questions = buildQuestions(3, batchNo);
@@ -87,7 +87,7 @@ public class BatchInsertTest {
      */
     @ParameterizedTest
     @ArgumentsSource(TestCaseSourceConfigurationManager.class)
-    public void insertRangeDefaultOptionsDoesNotBackfillIdentity(EDataSource dataSource) {
+    public void insertRangeDefaultOptionsDoesNotBackfillIdentityTest(EDataSource dataSource) {
         var context = ContextUtils.createContext(dataSource);
         String batchNo = UUID.randomUUID().toString().replace("-", "");
         List<Question> questions = buildQuestions(3, batchNo);
@@ -104,7 +104,7 @@ public class BatchInsertTest {
      */
     @ParameterizedTest
     @ArgumentsSource(TestCaseSourceConfigurationManager.class)
-    public void insertRangeIdentityAutoBackfillsIdentity(EDataSource dataSource) {
+    public void insertRangeIdentityAutoBackfillsIdentityTest(EDataSource dataSource) {
         var context = ContextUtils.createContext(dataSource);
         String batchNo = UUID.randomUUID().toString().replace("-", "");
         List<Question> questions = buildQuestions(10, batchNo);
@@ -131,7 +131,7 @@ public class BatchInsertTest {
      */
     @ParameterizedTest
     @ArgumentsSource(TestCaseSourceConfigurationManager.class)
-    public void insertRangeIdentityPerRowBackfillsIdentity(EDataSource dataSource) {
+    public void insertRangeIdentityPerRowBackfillsIdentityTest(EDataSource dataSource) {
         var context = ContextUtils.createContext(dataSource);
         String batchNo = UUID.randomUUID().toString().replace("-", "");
         List<Question> questions = buildQuestions(5, batchNo);
@@ -150,7 +150,7 @@ public class BatchInsertTest {
      */
     @ParameterizedTest
     @ArgumentsSource(TestCaseSourceConfigurationManager.class)
-    public void insertRangeAttachFirstWritesOnce(EDataSource dataSource) {
+    public void insertRangeAttachFirstWritesOnceTest(EDataSource dataSource) {
         var context = ContextUtils.createContext(dataSource);
         String batchNo = UUID.randomUUID().toString().replace("-", "");
         Question question = buildQuestions(1, batchNo).get(0);
@@ -169,7 +169,7 @@ public class BatchInsertTest {
      */
     @ParameterizedTest
     @ArgumentsSource(TestCaseSourceConfigurationManager.class)
-    public void insertRangeSameInstanceTwiceWritesOnce(EDataSource dataSource) {
+    public void insertRangeSameInstanceTwiceWritesOnceTest(EDataSource dataSource) {
         var context = ContextUtils.createContext(dataSource);
         String batchNo = UUID.randomUUID().toString().replace("-", "");
         Question question = buildQuestions(1, batchNo).get(0);
@@ -188,7 +188,7 @@ public class BatchInsertTest {
      */
     @ParameterizedTest
     @ArgumentsSource(TestCaseSourceConfigurationManager.class)
-    public void insertRangeThenAttachThrows(EDataSource dataSource) {
+    public void insertRangeThenAttachThrowsTest(EDataSource dataSource) {
         var context = ContextUtils.createContext(dataSource);
         String batchNo = UUID.randomUUID().toString().replace("-", "");
         Question question = buildQuestions(1, batchNo).get(0);
@@ -206,7 +206,7 @@ public class BatchInsertTest {
      */
     @ParameterizedTest
     @ArgumentsSource(TestCaseSourceConfigurationManager.class)
-    public void insertRangeOtherInstanceSameKeyThrows(EDataSource dataSource) {
+    public void insertRangeOtherInstanceSameKeyThrowsTest(EDataSource dataSource) {
         var context = ContextUtils.createContext(dataSource);
         String batchNo = UUID.randomUUID().toString().replace("-", "");
         Question question = buildQuestions(1, batchNo).get(0);
@@ -230,7 +230,7 @@ public class BatchInsertTest {
      */
     @ParameterizedTest
     @ArgumentsSource(TestCaseSourceConfigurationManager.class)
-    public void insertRangeRollbackDoesNotPersistAndClearStopsExecution(EDataSource dataSource) {
+    public void insertRangeRollbackDoesNotPersistAndClearStopsExecutionTest(EDataSource dataSource) {
         var context = ContextUtils.createContext(dataSource);
         String batchNo = UUID.randomUUID().toString().replace("-", "");
 
@@ -254,7 +254,7 @@ public class BatchInsertTest {
      */
     @ParameterizedTest
     @ArgumentsSource(TestCaseSourceConfigurationManager.class)
-    public void insertRangeComplexAttributeNullWritesNull(EDataSource dataSource) {
+    public void insertRangeComplexAttributeNullWritesNullTest(EDataSource dataSource) {
         var context = ContextUtils.createContext(dataSource);
 
         ContactPerson empty = new ContactPerson();
@@ -286,6 +286,25 @@ public class BatchInsertTest {
         assertNotNull(valuePerson);
         assertNotNull(valuePerson.getContact());
         assertEquals("批量街", valuePerson.getContact().getStreet());
+    }
+
+    /**
+     * 自定义每语句行数上限时 按上限分块并正确插入
+     */
+    @ParameterizedTest
+    @ArgumentsSource(TestCaseSourceConfigurationManager.class)
+    public void insertRangeMaxRowsPerStatementTest(EDataSource dataSource) {
+        var context = ContextUtils.createContext(dataSource);
+        String batchNo = UUID.randomUUID().toString().replace("-", "");
+        List<Question> questions = buildQuestions(10, batchNo);
+
+        //每语句只允许2行 分块规则应接受该上限
+        BatchInsertOptions options = new BatchInsertOptions();
+        options.setMaxRowsPerStatement(2);
+        context.createSet(Question.class).insertRange(questions, options);
+        context.saveChanges();
+
+        assertEquals(10, context.createSet(Question.class).count(p -> p.getImportBatchNo().equals(batchNo)));
     }
 
     /**

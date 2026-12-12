@@ -318,16 +318,6 @@ public class ObjectSet<T> implements ObaseStream<T> {
     }
 
     /**
-     * 就地批量插入的别名(与removeDirectly命名风格一致)
-     *
-     * @param objects 要登记的对象集合
-     * @param options 批量插入选项 为null时使用默认值
-     */
-    public void insertDirectly(List<T> objects, BatchInsertOptions options) {
-        this.insertRange(objects, options);
-    }
-
-    /**
      * 按条件筛选
      * 此方法为延迟执行方法 调用时仅进行标记 调用终结方法时结算
      *

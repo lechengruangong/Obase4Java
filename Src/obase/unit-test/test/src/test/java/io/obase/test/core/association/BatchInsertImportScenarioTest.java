@@ -81,7 +81,7 @@ public class BatchInsertImportScenarioTest {
      */
     @ParameterizedTest
     @ArgumentsSource(TestCaseSourceConfigurationManager.class)
-    public void importQuestionsAndOptionsTwoPhases(EDataSource dataSource) {
+    public void importQuestionsAndOptionsTwoPhasesTest(EDataSource dataSource) {
         var context = ContextUtils.createContext(dataSource);
         clearTables(context);
         String batchNo = UUID.randomUUID().toString().replace("-", "");
@@ -142,7 +142,7 @@ public class BatchInsertImportScenarioTest {
      */
     @ParameterizedTest
     @ArgumentsSource(TestCaseSourceConfigurationManager.class)
-    public void importFallbackByReadBackNoneRetrieval(EDataSource dataSource) {
+    public void importFallbackByReadBackNoneRetrievalTest(EDataSource dataSource) {
         var context = ContextUtils.createContext(dataSource);
         clearTables(context);
         String batchNo = UUID.randomUUID().toString().replace("-", "");

@@ -45,11 +45,6 @@ public class BatchInsertMetadata {
     private final Class<?> keyType;
 
     /**
-     * 自增主键在列集合中的下标
-     */
-    private final int keyIndex;
-
-    /**
      * 创建批量插入元数据实例
      *
      * @param targetTable        目标表名
@@ -57,16 +52,14 @@ public class BatchInsertMetadata {
      * @param hasSelfIncreasedKey 是否存在自增主键
      * @param keyTargetField     自增主键的目标字段名
      * @param keyType            自增主键的类型
-     * @param keyIndex           自增主键在列集合中的下标
      */
     private BatchInsertMetadata(String targetTable, List<BatchInsertColumn> columns, boolean hasSelfIncreasedKey,
-                                String keyTargetField, Class<?> keyType, int keyIndex) {
+                                String keyTargetField, Class<?> keyType) {
         this.targetTable = targetTable;
         this.columns = columns;
         this.hasSelfIncreasedKey = hasSelfIncreasedKey;
         this.keyTargetField = keyTargetField;
         this.keyType = keyType;
-        this.keyIndex = keyIndex;
     }
 
     /**
@@ -81,7 +74,6 @@ public class BatchInsertMetadata {
         List<BatchInsertColumn> columns = new ArrayList<>();
         String keyTargetField = null;
         Class<?> keyType = null;
-        int keyIndex = -1;
         boolean hasSelfIncreasedKey = false;
 
         //排序键与ObjectMapper一致:按元素类型排序
@@ -137,17 +129,12 @@ public class BatchInsertMetadata {
                 keyTargetField = entityType.getKeyFields().get(0);
                 Attribute keyAttribute = entityType.findAttributeByTargetField(keyTargetField);
                 keyType = keyAttribute == null ? null : keyAttribute.getDataType();
-                for (int i = 0; i < columns.size(); i++)
-                    if (columns.get(i).getTargetField().equals(keyTargetField)) {
-                        keyIndex = i;
-                        break;
-                    }
                 hasSelfIncreasedKey = true;
             }
         }
 
         return new BatchInsertMetadata(objectType.getTargetTable(), columns, hasSelfIncreasedKey, keyTargetField,
-                keyType, keyIndex);
+                keyType);
     }
 
     /**
@@ -193,14 +180,5 @@ public class BatchInsertMetadata {
      */
     public Class<?> getKeyType() {
         return this.keyType;
-    }
-
-    /**
-     * 获取自增主键在列集合中的下标
-     *
-     * @return 自增主键在列集合中的下标
-     */
-    public int getKeyIndex() {
-        return this.keyIndex;
     }
 }

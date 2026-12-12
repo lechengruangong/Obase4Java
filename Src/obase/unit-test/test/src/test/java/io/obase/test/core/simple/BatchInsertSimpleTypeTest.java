@@ -71,7 +71,7 @@ public class BatchInsertSimpleTypeTest {
      */
     @ParameterizedTest
     @ArgumentsSource(TestCaseSourceConfigurationManager.class)
-    public void insertRangeSingleTypeComparesPerformance(EDataSource dataSource) {
+    public void insertRangeSingleTypeComparesPerformanceTest(EDataSource dataSource) {
         //清空本次范围的数据
         var cleanupContext = ContextUtils.createContext(dataSource);
         cleanupContext.createSet(JavaBean.class)

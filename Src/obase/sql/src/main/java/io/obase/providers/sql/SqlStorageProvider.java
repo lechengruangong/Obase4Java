@@ -376,7 +376,6 @@ public class SqlStorageProvider implements ITransactionable, IStorageProvider, I
         for (int i = 0; i < metadata.getColumns().size(); i++)
             columns.add(metadata.getColumns().get(i).getTargetField());
 
-        int affected = 0;
         List<Object> identities = new ArrayList<>();
         for (int offset = 0; offset < objects.size(); offset += rowsPerChunk) {
             int chunkCount = Math.min(rowsPerChunk, objects.size() - offset);
@@ -424,7 +423,6 @@ public class SqlStorageProvider implements ITransactionable, IStorageProvider, I
                         Object identity = this.sqlExecutor.executeScalar(
                                 IdentityRetriever.lastIdentitySql(sourceType), new DataParameter[0]);
                         identities.add(IdentityRetriever.convert(identity, metadata.getKeyType()));
-                        affected++;
                     }
                 } else if (returningColumn != null) {
                     try {
@@ -440,17 +438,16 @@ public class SqlStorageProvider implements ITransactionable, IStorageProvider, I
                             } catch (SQLException ignored) {
                             }
                         }
-                        affected += chunkCount;
                     } catch (SQLException ex) {
                         if (sourceType != EDataSource.Sqlite) throw ex;
                         //旧版Sqlite不支持RETURNING:退回算术反推 重新执行一次插入
-                        affected += this.sqlExecutor.execute(sqlStr, parameters);
+                        this.sqlExecutor.execute(sqlStr, parameters);
                         identities.addAll(IdentityRetriever.buildByArithmetic(sourceType,
                                 this.sqlExecutor.executeScalar(IdentityRetriever.lastIdentitySql(sourceType),
-                                        new DataParameter[0]), affected, metadata.getKeyType()));
+                                        new DataParameter[0]), chunkCount, metadata.getKeyType()));
                     }
                 } else {
-                    affected += this.sqlExecutor.execute(sqlStr, parameters);
+                    this.sqlExecutor.execute(sqlStr, parameters);
                     if (needIdentity && IdentityRetriever.supportsArithmetic(sourceType))
                         identities.addAll(IdentityRetriever.buildByArithmetic(sourceType,
                                 this.sqlExecutor.executeScalar(IdentityRetriever.lastIdentitySql(sourceType),
@@ -473,7 +470,7 @@ public class SqlStorageProvider implements ITransactionable, IStorageProvider, I
             throw new IllegalStateException("批量插入取回的标识数量" + identities.size() +
                     "与对象数量" + objects.size() + "不一致,无法回填主键.");
 
-        return new BatchInsertResult(affected, identities);
+        return new BatchInsertResult(identities);
     }
 
     /**

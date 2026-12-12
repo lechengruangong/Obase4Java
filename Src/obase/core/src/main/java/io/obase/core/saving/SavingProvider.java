@@ -1381,7 +1381,6 @@ public class SavingProvider implements ISavingPipeline, IDeletingPipeline, IDire
      */
     private BatchInsertResult fallbackBatchInsert(IStorageProvider storageProvider, ObjectType objectType,
                                                   List<Object> objects) {
-        int affected = 0;
         for (Object obj : objects) {
             MappingUnit unit = buildTempMappingUnit(obj);
             IMappingWorkflow workflow = storageProvider.createMappingWorkflow();
@@ -1392,10 +1391,9 @@ public class SavingProvider implements ISavingPipeline, IDeletingPipeline, IDire
                 if (this.savingPostExecuteCommand != null)
                     this.savingPostExecuteCommand.publishEvent(args);
             });
-            affected++;
         }
 
-        return new BatchInsertResult(affected);
+        return BatchInsertResult.getEmpty();
     }
 
     /**
