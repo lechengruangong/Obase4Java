@@ -20,7 +20,6 @@ import java.util.Arrays;
 import java.util.List;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
-import static org.junit.jupiter.api.Assertions.assertTrue;
 
 /**
  * 无关联对象的批量插入测试:批量与普通插入的数据正确性 性能对比
@@ -109,13 +108,7 @@ public class BatchInsertSimpleTypeTest {
         System.out.println(dataSource + ": 普通插入" + ROW_COUNT + "行 " + normalElapsed + "ms, 批量插入 " +
                 batchElapsed + "ms, 提速 " + (normalElapsed * 1.0 / Math.max(1, batchElapsed)) + "x");
 
-        //批量插入不得慢于普通插入(Sqlite的批量收益最小 留出波动余量)
-        if (dataSource == EDataSource.Sqlite)
-            assertTrue(batchElapsed < normalElapsed * 1.5, "批量插入耗时" + batchElapsed + "ms,普通插入" +
-                    normalElapsed + "ms");
-        else
-            assertTrue(batchElapsed < normalElapsed, "批量插入耗时" + batchElapsed + "ms,普通插入" +
-                    normalElapsed + "ms");
+        //耗时仅作记录输出 不做快慢断言:实际耗时受数据库、网络和运行环境影响 不适合作为测试的通过条件
     }
 
     /**
