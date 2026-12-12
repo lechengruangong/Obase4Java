@@ -100,7 +100,7 @@ public class ConnectionPoolConfigurationTest {
      * 测试基础设施中的连接池配置实现:名称取构造参数,最大连接数固定为5,其余项沿用接口的默认值
      */
     @Test
-    public void connectionPoolConfiguration_ExposesExpectedValues() {
+    public void connectionPoolConfigurationExposesExpectedValues() {
         ObaseConnectionPoolConfiguration configuration = new ObaseConnectionPoolConfiguration("Test ConnectionPool");
 
         assertEquals("Test ConnectionPool", configuration.name());
@@ -123,7 +123,7 @@ public class ConnectionPoolConfigurationTest {
      * 配置的项全部生效
      */
     @Test
-    public void pool_AppliesConfiguredValues() {
+    public void poolAppliesConfiguredValues() {
         registerConfiguration(FullConfigurationContext.class, new FullPoolConfiguration());
 
         HikariDataSource pool = createPool(FullConfigurationContext.class);
@@ -146,7 +146,7 @@ public class ConnectionPoolConfigurationTest {
      * 配置项取值无效时(名称空、数值不大于0、可空项为null)回落到默认值
      */
     @Test
-    public void pool_FallsBackToDefaultsWhenConfiguredValuesAreInvalid() {
+    public void poolFallsBackToDefaultsWhenConfiguredValuesAreInvalid() {
         registerConfiguration(InvalidConfigurationContext.class, new InvalidPoolConfiguration());
 
         HikariDataSource pool = createPool(InvalidConfigurationContext.class);
@@ -172,7 +172,7 @@ public class ConnectionPoolConfigurationTest {
      * 上下文中没有注册连接池配置时 全部使用默认值
      */
     @Test
-    public void pool_UsesDefaultsWhenNoConfigurationRegistered() {
+    public void poolUsesDefaultsWhenNoConfigurationRegistered() {
         HikariDataSource pool = createPool(NoConfigurationContext.class);
 
         assertEquals("Obase ConnectionPool", pool.getPoolName());
@@ -189,7 +189,7 @@ public class ConnectionPoolConfigurationTest {
      * 只配置了部分项时 只有配置的项生效 其余项仍使用默认值
      */
     @Test
-    public void pool_AppliesPartialConfiguration() {
+    public void poolAppliesPartialConfiguration() {
         registerConfiguration(PartialConfigurationContext.class, new PartialPoolConfiguration());
 
         HikariDataSource pool = createPool(PartialConfigurationContext.class);
@@ -212,7 +212,7 @@ public class ConnectionPoolConfigurationTest {
      * 不同上下文的连接池配置互不影响 各自使用自己的配置
      */
     @Test
-    public void pool_AppliesPerContextConfiguration() {
+    public void poolAppliesPerContextConfiguration() {
         registerConfiguration(FirstContext.class, new NamedPoolConfiguration("First ConnectionPool", 3));
         registerConfiguration(SecondContext.class, new NamedPoolConfiguration("Second ConnectionPool", 6));
 

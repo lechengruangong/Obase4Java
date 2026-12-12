@@ -57,7 +57,7 @@ public class ServiceContainerTest {
      */
     @ParameterizedTest
     @ArgumentsSource(TestCaseSourceConfigurationManager.class)
-    public void container_ResolvesRegisteredServices(EDataSource dataSource) {
+    public void containerResolvesRegisteredServices(EDataSource dataSource) {
         ServiceContainer container = getContainer(dataSource);
 
         //单例:同一实例,且同一服务类型多次注册时以最后一次注册为准
@@ -100,7 +100,7 @@ public class ServiceContainerTest {
      */
     @ParameterizedTest
     @ArgumentsSource(TestCaseSourceConfigurationManager.class)
-    public void container_CreatesInstancesFromFactories(EDataSource dataSource) {
+    public void containerCreatesInstancesFromFactories(EDataSource dataSource) {
         ServiceContainer container = getContainer(dataSource);
 
         ContainerTestServices.IFactoryOnly first = container.getService(ContainerTestServices.IFactoryOnly.class);
@@ -117,7 +117,7 @@ public class ServiceContainerTest {
      */
     @ParameterizedTest
     @ArgumentsSource(TestCaseSourceConfigurationManager.class)
-    public void container_ResolvesGenericServices(EDataSource dataSource) {
+    public void containerResolvesGenericServices(EDataSource dataSource) {
         ServiceContainer container = getContainer(dataSource);
 
         ContainerTestServices.IRepository repository = container.getService(ContainerTestServices.IRepository.class);
@@ -139,7 +139,7 @@ public class ServiceContainerTest {
      */
     @ParameterizedTest
     @ArgumentsSource(TestCaseSourceConfigurationManager.class)
-    public void container_ReportsResolutionErrors(EDataSource dataSource) {
+    public void containerReportsResolutionErrors(EDataSource dataSource) {
         ServiceContainer container = getContainer(dataSource);
 
         //构造函数参数未注册 抛出IllegalArgumentException
@@ -175,7 +175,7 @@ public class ServiceContainerTest {
      */
     @ParameterizedTest
     @ArgumentsSource(TestCaseSourceConfigurationManager.class)
-    public void container_ResolvesSingletonConcurrently(EDataSource dataSource) throws InterruptedException {
+    public void containerResolvesSingletonConcurrently(EDataSource dataSource) throws InterruptedException {
         ServiceContainer container = getContainer(dataSource);
         //单例可能在别的用例里已经创建过 这里只验证并发获取不会重复创建
         container.getService(ContainerTestServices.SlowSingleton.class);
@@ -216,7 +216,7 @@ public class ServiceContainerTest {
      */
     @ParameterizedTest
     @ArgumentsSource(TestCaseSourceConfigurationManager.class)
-    public void scope_OwnsTransientsAndIsolatesSiblingScopes(EDataSource dataSource) {
+    public void scopeOwnsTransientsAndIsolatesSiblingScopes(EDataSource dataSource) {
         ServiceContainer container = getContainer(dataSource);
 
         //单例在容器与作用域之间共享同一实例
@@ -311,7 +311,7 @@ public class ServiceContainerTest {
      */
     @ParameterizedTest
     @ArgumentsSource(TestCaseSourceConfigurationManager.class)
-    public void scope_DisposesInNestingOrderAndRejectsClosedScope(EDataSource dataSource) {
+    public void scopeDisposesInNestingOrderAndRejectsClosedScope(EDataSource dataSource) {
         ServiceContainer container = getContainer(dataSource);
 
         //作用域内按创建顺序的逆序释放
@@ -384,7 +384,7 @@ public class ServiceContainerTest {
      */
     @ParameterizedTest
     @ArgumentsSource(TestCaseSourceConfigurationManager.class)
-    public void scoped_SingletonLifecycle(EDataSource dataSource) {
+    public void scopedSingletonLifecycle(EDataSource dataSource) {
         ServiceContainer container = getContainer(dataSource);
 
         //同一作用域内是同一个实例且只创建一次 获取全部实现时复用同一批实例
