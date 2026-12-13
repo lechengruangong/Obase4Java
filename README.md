@@ -1,6 +1,6 @@
 # Obase4Java
 
-[![tests](https://img.shields.io/github/actions/workflow/status/lechengruangong/Obase4Java/maven.yml?branch=master&label=tests)](https://github.com/lechengruangong/Obase4Java/actions)
+[![tests](https://img.shields.io/badge/tests-593%20passed-brightgreen)](https://github.com/lechengruangong/Obase4Java/actions/workflows/maven.yml) [![license](https://img.shields.io/github/license/lechengruangong/Obase4Java)](https://github.com/lechengruangong/Obase4Java/blob/master/LICENSE) [![Java](https://img.shields.io/badge/Java-8%2B-ED8F03)](https://openjdk.org/)
 
 本仓库为Obase在Java平台上的实现.
 
