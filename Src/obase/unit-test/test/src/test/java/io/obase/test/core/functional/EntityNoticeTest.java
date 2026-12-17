@@ -196,4 +196,39 @@ public class EntityNoticeTest {
             return null;
         }
     }
+
+    /**
+     * 批量插入同样产生创建通知
+     */
+    @ParameterizedTest
+    @ArgumentsSource(TestCaseSourceConfigurationManager.class)
+    public void batchInsertNoticeTest(EDataSource dataSource) {
+        try {
+            NoticeStudentInfo studentInfo = new NoticeStudentInfo();
+            studentInfo.setStudentId(889);
+            studentInfo.setBackground("批量背景");
+            studentInfo.setDescription("批量描述");
+
+            var context = ContextUtils.createContext(dataSource);
+            //启用修改消息通知
+            ChangeNoticeExtensions.enableChangeNotice(context);
+            //批量插入
+            java.util.List<NoticeStudentInfo> list = new java.util.ArrayList<>();
+            list.add(studentInfo);
+            context.createSet(NoticeStudentInfo.class).insertRange(list);
+            context.saveChanges();
+
+            //读取变更通知 应当是创建通知
+            ObjectChangeNotice changeNotice = this.readChangeMessage();
+            assertNotNull(changeNotice);
+            assertEquals(1, changeNotice.getObjectKeys().size());
+            assertEquals("Create", changeNotice.getChangeAction());
+            assertEquals("批量背景", changeNotice.getAttributes().stream()
+                    .filter(p -> p.getAttribute().equals("Background")).findFirst().orElse(null).getValue());
+        } finally {
+            //清理本用例的数据
+            var cleanup = ContextUtils.createContext(dataSource);
+            cleanup.createSet(NoticeStudentInfo.class).delete(p -> p.getStudentId() == 889, NoticeStudentInfo.class);
+        }
+    }
 }

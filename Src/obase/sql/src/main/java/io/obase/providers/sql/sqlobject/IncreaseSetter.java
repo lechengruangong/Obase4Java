@@ -105,13 +105,10 @@ public class IncreaseSetter<TIncrease> extends FieldSetter<TIncrease> {
      */
     @Override
     public String toString(ObjectReferencePack<DataParameter> parameters, EDataSource sourceType, IParameterCreator creator) {
-        String valueStr = "?";
+        //增量值以参数形式给出 避免直接拼接到SQL中
+        String parameter = this.getParameters(parameters, sourceType, this.value, creator);
 
-        String icreasValue = this.field.toString(sourceType) + "=" + this.field.toString(sourceType) + " + " + valueStr;
-        parameters.realValue = creator.create();
-        parameters.realValue.Value = this.value.toString();
-
-        return icreasValue;
+        return this.field.toString(sourceType) + "=" + this.field.toString(sourceType) + " + " + parameter;
     }
 
     /**
@@ -140,12 +137,10 @@ public class IncreaseSetter<TIncrease> extends FieldSetter<TIncrease> {
     public String toString(ObjectReferencePack<DataParameter> parameters, ObjectReferencePack<String> field, EDataSource sourceType, IParameterCreator creator) {
         field.realValue = this.getFiledString(sourceType);
 
-        String valueStr = this.value.toString();
+        //增量值以参数形式给出 避免直接拼接到SQL中
+        String parameter = this.getParameters(parameters, sourceType, this.value, creator);
 
-        String increaseValue = this.field.toString(sourceType) + "=" + this.field.toString(sourceType) + " + " + valueStr;
-        parameters.realValue = creator.create();
-
-        return increaseValue;
+        return this.field.toString(sourceType) + " + " + parameter;
     }
 
     /**
@@ -153,19 +148,16 @@ public class IncreaseSetter<TIncrease> extends FieldSetter<TIncrease> {
      *
      * @param parameters 参数化参数集合
      * @param sourceType 数据源类型
-     * @param valueStr   值字符串表示
+     * @param value      增量值
      * @param creator    参数化参数建造器
      * @return 参数指代
      */
     @Override
-    protected String getParameters(ObjectReferencePack<DataParameter> parameters, EDataSource sourceType, Object valueStr, IParameterCreator creator) {
+    protected String getParameters(ObjectReferencePack<DataParameter> parameters, EDataSource sourceType, Object value, IParameterCreator creator) {
         parameters.realValue = creator.create();
-
-        //形如 参数名+值
-        Object increaseValue = (this.field.toString(sourceType) + "=" + this.field.toString(sourceType) + " + " + valueStr);
-
         parameters.realValue.Index = 1;
-        parameters.realValue.Value = increaseValue;
+        //PostgreSql需要绑定原始数值 其余数据源按字符串绑定 与数值型字段设值器保持一致
+        parameters.realValue.Value = sourceType == EDataSource.PostgreSql ? value : String.valueOf(value);
 
         return "?";
     }

@@ -140,7 +140,7 @@ public abstract class ReferringType extends StructuralType {
         Object resultObj = this.instantiateWithSimpleAttributeNode(RefArgGetter, attrValueGetter);
         //处理引用元素
         ReferenceElement[] referenceElements = this.getReferenceElements();
-        if (referenceElements != null && referenceElements.length > 0) {
+        if (referenceElements != null) {
             for (ReferenceElement referenceElement : referenceElements) {
                 //从构造器获取参数
                 Parameter para = this.constructor.getParameterByElement(referenceElement.getName());
@@ -168,12 +168,16 @@ public abstract class ReferringType extends StructuralType {
                     if (values instanceof Iterable) {
                         Iterable<Object> vars = (Iterable<Object>) values;
                         for (Object val : vars) {
-                            referenceElement.setValue(resultObj, val);
+                            //在数据错误的情况下 可能会出现引用元素的值为null的情况，这种情况不应该抛出异常，而是直接忽略。
+                            if (val != null)
+                                referenceElement.setValue(resultObj, val);
                         }
                     } else if (values instanceof Object[]) {
                         Object[] vars = (Object[]) values;
                         for (Object val : vars) {
-                            referenceElement.setValue(resultObj, val);
+                            //在数据错误的情况下 可能会出现引用元素的值为null的情况，这种情况不应该抛出异常，而是直接忽略。
+                            if (val != null)
+                                referenceElement.setValue(resultObj, val);
                         }
                     }
 

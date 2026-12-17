@@ -92,16 +92,22 @@ public class AttributeMapper extends RealElementMapper {
      */
     private void mapComplexAttribute(ComplexAttribute complex, Attribute attribute, Object obj,
                                      IMappingWorkflow mappingWorkflow) {
-        //转换值
-        Object value = attribute.getValueGetter().getValue(obj);
-        Object realValue = this.getSetNull() ? null : value;
-
         String connectionStr = "";
         //如果是minvalue 则表示未设置连接符 按照一般名称处理
         if (complex.getMappingConnectionChar() != (char) -1)
             connectionStr = complex.getTargetField() + complex.getMappingConnectionChar();
         //字段全名
         String filedName = connectionStr + attribute.getTargetField();
+
+        //复杂属性值为空时 所有子字段一律置空(与批量插入路径保持一致)
+        if (obj == null) {
+            mappingWorkflow.setField(filedName, null);
+            return;
+        }
+
+        //转换值
+        Object value = attribute.getValueGetter().getValue(obj);
+        Object realValue = this.getSetNull() ? null : value;
 
         mappingWorkflow.setField(filedName, realValue);
     }

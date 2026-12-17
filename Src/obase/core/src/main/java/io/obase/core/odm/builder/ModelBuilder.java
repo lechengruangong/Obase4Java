@@ -40,6 +40,10 @@ public class ModelBuilder {
      */
     private final List<AssociationConfiguratorBuilder> associationConfiguratorBuilders = new ArrayList<>();
     /**
+     * 配置项登记记录
+     */
+    private final List<TypeConfigurationRegistration> registrations = new ArrayList<>();
+    /**
      * 所属的上下文类型
      */
     private final Class<? extends ObjectContext> contextType;
@@ -166,6 +170,66 @@ public class ModelBuilder {
     }
 
     /**
+     * 获取类型配置项字典，键为Java类型，值为该类型的配置项
+     * 同一类型被多次配置时，此处只会保留最后一次生效的配置项，重复与覆盖情况请查看getConfigurationRegistrations方法
+     *
+     * @return 类型配置项字典
+     */
+    public Map<Class<?>, StructuralTypeConfiguration<?>> getTypeConfigurations() {
+        return Collections.unmodifiableMap(this.getTypeConfigs());
+    }
+
+    /**
+     * 获取隐式关联型配置器的建造器集合，每调用一次association方法就会新增一个元素
+     *
+     * @return 隐式关联型配置器的建造器集合
+     */
+    public List<AssociationConfiguratorBuilder> getImplicitAssociationConfigurators() {
+        return Collections.unmodifiableList(this.associationConfiguratorBuilders);
+    }
+
+    /**
+     * 获取被忽略的类型集合
+     *
+     * @return 被忽略的类型集合
+     */
+    public Set<Class<?>> getIgnoredTypes() {
+        return Collections.unmodifiableSet(this.ignoredTypes);
+    }
+
+    /**
+     * 获取配置项登记记录，按登记顺序排列
+     * 用于判断同一类型是否被重复配置，或被后写的配置覆盖
+     *
+     * @return 配置项登记记录
+     */
+    public List<TypeConfigurationRegistration> getConfigurationRegistrations() {
+        return Collections.unmodifiableList(this.registrations);
+    }
+
+    /**
+     * 生成当前配置项状态的快照
+     * 可在建造模型前后随时调用，用于审阅配置项是否存在重复、互相覆盖或被忽略的情况
+     *
+     * @return 配置项快照
+     */
+    public ModelConfigurationSnapshot createConfigurationSnapshot() {
+        return new ModelConfigurationSnapshot(new LinkedHashMap<>(this.getTypeConfigs()),
+                new ArrayList<>(this.associationConfiguratorBuilders), new LinkedHashSet<>(this.ignoredTypes),
+                new ArrayList<>(this.registrations));
+    }
+
+    /**
+     * 记录一次配置项登记
+     *
+     * @param clrType 配置项对应的Java类型，隐式关联块传null
+     * @param entry   配置入口名称
+     */
+    private void recordRegistration(Class<?> clrType, String entry) {
+        this.registrations.add(new TypeConfigurationRegistration(clrType, entry, this.registrations.size() + 1));
+    }
+
+    /**
      * 启动一个实体型配置项，如果要启动的实体型配置项未创建则新建一个；若该类型此前被配置为其他类型，则替换为实体型配置项。
      * 类型参数TEntity指定该实体型对应的Java类型（即对象系统中的类型），在建模器中它是配置项的键。
      *
@@ -173,6 +237,8 @@ public class ModelBuilder {
      * @return 实体型配置
      */
     public <TEntity> EntityTypeConfiguration<TEntity> entity(Class<TEntity> entityClass) {
+        //记录配置项登记
+        this.recordRegistration(entityClass, "Entity");
         //注册所有的getter和setter
         MethodChecker.registerClassMethod(entityClass);
         if (!this.getTypeConfigs().containsKey(entityClass))
@@ -192,6 +258,8 @@ public class ModelBuilder {
      * @return 复杂类型配置
      */
     public <TComplex> ComplexTypeConfiguration<TComplex> complex(Class<TComplex> complexClass) {
+        //记录配置项登记
+        this.recordRegistration(complexClass, "Complex");
         MethodChecker.registerClassMethod(complexClass);
         if (!this.getTypeConfigs().containsKey(complexClass))
             this.getTypeConfigs().put(complexClass, new ComplexTypeConfiguration<>(complexClass, this));
@@ -211,6 +279,8 @@ public class ModelBuilder {
      * @return 关联型配置项
      */
     public <TAssociation> AssociationTypeConfiguration<TAssociation> association(Class<TAssociation> associationType) {
+        //记录配置项登记
+        this.recordRegistration(associationType, "Association");
         MethodChecker.registerClassMethod(associationType);
         if (!this.getTypeConfigs().containsKey(associationType))
             this.getTypeConfigs().put(associationType, new AssociationTypeConfiguration<>(associationType, this));
@@ -228,6 +298,8 @@ public class ModelBuilder {
      * @return 隐式关联型配置的建造器
      */
     public AssociationConfiguratorBuilder association() {
+        //记录配置项登记 隐式关联块没有对应的Java类型
+        this.recordRegistration(null, "Association()");
         AssociationConfiguratorBuilder builder = new AssociationConfiguratorBuilder(this);
         this.associationConfiguratorBuilders.add(builder);
         return builder;
