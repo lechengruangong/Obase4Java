@@ -440,28 +440,36 @@ public class SqlStorageStructMappingProvider implements IStorageStructMappingPro
         int i = 0;
         for (String field : fields) {
             String sql;
+            DataParameter[] paras;
             switch (this.executor.getSourceType()) {
                 case Oracle:
                 case Oledb:
                 case Other:
                     throw new IllegalArgumentException("结构映射暂不支持" + this.executor.getSourceType());
                 case SqlServer:
-                    sql = "sp_helpindex '" + tableName + "'";
+                    //使用参数化的系统存储过程参数，避免将表名拼接到 SQL 文本中
+                    sql = "EXEC sp_helpindex @objname = ?";
+                    paras = new DataParameter[]{createDataParameter(1, tableName)};
                     break;
                 case MySql:
-                    sql = "SHOW INDEX FROM `" + tableName + "` WHERE column_name = '" + field + "'";
+                    //使用 information_schema 统计信息查询索引，表和字段名均作为参数值绑定
+                    sql = "SELECT 1 FROM information_schema.statistics WHERE table_schema = DATABASE() AND table_name = ? AND column_name = ? LIMIT 1";
+                    paras = new DataParameter[]{createDataParameter(1, tableName), createDataParameter(2, field)};
                     break;
                 case PostgreSql:
-                    sql = "SELECT indexdef FROM pg_indexes WHERE tablename = '" + tableName + "'";
+                    sql = "SELECT indexdef FROM pg_indexes WHERE tablename = ?";
+                    paras = new DataParameter[]{createDataParameter(1, tableName)};
                     break;
                 case Sqlite:
-                    sql = "SELECT * FROM sqlite_master WHERE type = 'index' AND tbl_name LIKE '" + tableName + "' AND sql LIKE '%" + field + "%'";
+                    //使用 instr 判断 SQL 文本是否包含字段名，避免字段名中的 %、_ 被当作 LIKE 通配符
+                    sql = "SELECT 1 FROM sqlite_master WHERE type = 'index' AND tbl_name = ? AND instr(lower(sql), lower(?)) > 0 LIMIT 1";
+                    paras = new DataParameter[]{createDataParameter(1, tableName), createDataParameter(2, field)};
                     break;
                 default:
                     throw new IllegalArgumentException("未知的数据源类型" + this.executor.getSourceType());
             }
 
-            try (ResultSet reader = this.executor.executeReader(sql, new DataParameter[0])) {
+            try (ResultSet reader = this.executor.executeReader(sql, paras)) {
                 if (this.executor.getSourceType() == EDataSource.SqlServer) {
                     while (reader.next()) {
                         Object key = reader.getObject("index_keys");
@@ -488,6 +496,20 @@ public class SqlStorageStructMappingProvider implements IStorageStructMappingPro
         }
 
         return result;
+    }
+
+    /**
+     * 创建结构映射查询使用的数据参数
+     *
+     * @param index 参数索引（从1开始）
+     * @param value 参数值
+     * @return 数据参数
+     */
+    private static DataParameter createDataParameter(int index, Object value) {
+        DataParameter parameter = new DataParameter();
+        parameter.Index = index;
+        parameter.Value = value;
+        return parameter;
     }
 
     /**
