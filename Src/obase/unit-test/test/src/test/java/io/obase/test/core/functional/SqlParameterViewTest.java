@@ -8,6 +8,7 @@ import io.obase.test.ConfigSetUp;
 import io.obase.test.ContextUtils;
 import io.obase.test.configuration.TestCaseSourceConfigurationManager;
 import io.obase.test.domain.simpleType.JavaBean;
+import io.obase.test.infrastructure.configuration.RelationshipDataBaseConfigurationManager;
 import org.junit.jupiter.api.AfterAll;
 import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.extension.ExtendWith;
@@ -15,13 +16,22 @@ import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.ArgumentsSource;
 
 import java.math.BigDecimal;
+import java.sql.Connection;
+import java.sql.DriverManager;
+import java.sql.ResultSet;
+import java.sql.SQLException;
+import java.sql.Statement;
 import java.time.LocalDate;
 import java.time.LocalDateTime;
 import java.time.LocalTime;
+import java.util.ArrayList;
+import java.util.List;
 import java.util.UUID;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 
 /**
  * QuerySqlParameterView查看执行的SQL语句测试
@@ -178,4 +188,158 @@ public class SqlParameterViewTest {
         //就地删除管道Sql
         context.createSet(JavaBean.class).delete(p -> true, JavaBean.class);
     }
+    /**
+     * 测试getSimpleSqlString按数据源将参数替换为可以直接执行的SQL字面量
+     */
+    @ParameterizedTest
+    @ArgumentsSource(TestCaseSourceConfigurationManager.class)
+    public void simpleViewStringTest(EDataSource dataSource) {
+        final int marker = 101;
+        final String specialText = "测试\\ 路径? @constantValue\n第二行";
+        var context = ContextUtils.createContext(dataSource);
+        List<SqlParameterizedView> views = new ArrayList<>();
+        context.registerModule((savingPipeline, deletingPipeline, queryPipeline, directlyChangingPipeline, objectContext) -> {
+            savingPipeline.getSavingPreExecuteCommand().addListener(eventObject -> {
+                if (eventObject.getCommand() instanceof ChangeSql)
+                    views.add(SqlParameterizedView.getSqlParameterizedView((ChangeSql) eventObject.getCommand(), dataSource));
+            });
+            queryPipeline.getIQueryPipelinePreExecuteCommand().addListener(eventObject -> {
+                var command = eventObject.getContext().getCommand();
+                if (command instanceof QuerySql)
+                    views.add(SqlParameterizedView.getSqlParameterizedView((QuerySql) command, dataSource));
+            });
+        });
+        try {
+            context.createSet(JavaBean.class).delete(p -> p.getIntNumber() == marker, JavaBean.class);
+            views.clear();
+            JavaBean bean = new JavaBean();
+            bean.setIntNumber(marker);
+            bean.setLongNumber(marker);
+            bean.setByteNumber((byte) 9);
+            bean.setCharNumber('j');
+            bean.setFloatNumber(1.25f);
+            bean.setDoubleNumber(2.5d);
+            bean.setDecimalNumber(new BigDecimal("123.45"));
+            bean.setDateTime(LocalDateTime.of(2024, 12, 31, 23, 59, 58, 765_000_000));
+            bean.setTime(LocalTime.of(8, 40, 0));
+            bean.setDate(LocalDate.of(2024, 12, 31));
+            bean.setString(specialText);
+            bean.setBool(true);
+            bean.setUuid(UUID.randomUUID());
+            bean.setStrings(new String[]{"a'b", "c\\d", "e?f"});
+            context.createSet(JavaBean.class).attach(bean);
+            context.saveChanges();
+
+            //保存管道产生的参数化视图：布尔值应按数据源变成1或TRUE/1
+            var insertView = views.stream()
+                    .filter(p -> p.getSqlString().trim().toUpperCase().startsWith("INSERT"))
+                    .findFirst().orElse(null);
+            assertNotNull(insertView);
+            String insertSimple = insertView.getSimpleSqlString();
+            assertFalse(insertSimple.contains("true"));
+            assertFalse(insertSimple.contains("false"));
+            if (dataSource == EDataSource.PostgreSql)
+                assertTrue(insertSimple.contains("TRUE"));
+            else
+                assertTrue(insertSimple.contains("'1'"));
+
+            views.clear();
+            var lowerDateTime = LocalDateTime.of(2000, 1, 1, 0, 0);
+            var lowerDecimal = new BigDecimal("0");
+            var rows = context.createSet(JavaBean.class)
+                    .filter(p -> p.getIntNumber() == marker && p.getString().equals(specialText) && p.getBool() &&
+                            p.getDecimalNumber().compareTo(lowerDecimal) > 0 &&
+                            p.getDateTime().isAfter(lowerDateTime))
+                    .toList();
+            assertEquals(1, rows.size());
+
+            var queryView = findLastSelectView(views);
+            assertNotNull(queryView);
+            String simpleSql = queryView.getSimpleSqlString();
+            if (dataSource == EDataSource.SqlServer)
+                assertTrue(simpleSql.contains("N'"));
+            else if (dataSource == EDataSource.MySql) {
+                assertTrue(simpleSql.contains("\\\\"));
+                assertTrue(simpleSql.contains("\\n"));
+            }
+
+            //生成的SQL可以直接在对应数据源上执行并得到与参数化查询一致的结果
+            assertEquals(1, countRows(dataSource, simpleSql));
+
+            //字符串中的单引号应双写转义，生成的SQL同样可以直接执行
+            views.clear();
+            final String quotedText = "O'Brien";
+            var quotedRows = context.createSet(JavaBean.class).filter(p -> p.getString().equals(quotedText)).toList();
+            assertEquals(0, quotedRows.size());
+            queryView = findLastSelectView(views);
+            assertNotNull(queryView);
+            String quotedSql = queryView.getSimpleSqlString();
+            assertTrue(quotedSql.contains("O''Brien"));
+            assertFalse(quotedSql.contains("O'Brien"));
+            assertEquals(0, countRows(dataSource, quotedSql));
+        } finally {
+            context.createSet(JavaBean.class).delete(p -> p.getIntNumber() == marker, JavaBean.class);
+        }
+    }
+
+    /**
+     * 查找最后一个带参数的查询视图
+     */
+    private static SqlParameterizedView findLastSelectView(List<SqlParameterizedView> views) {
+        for (int index = views.size() - 1; index >= 0; index--) {
+            var view = views.get(index);
+            if (view.getSqlString().trim().toUpperCase().startsWith("SELECT") && !view.getParameters().isEmpty())
+                return view;
+        }
+        return null;
+    }
+
+    /**
+     * 直接执行SQL并返回结果行数
+     */
+    private static int countRows(EDataSource dataSource, String sql) {
+        try (Connection connection = getConnection(dataSource);
+             Statement statement = connection.createStatement();
+             ResultSet reader = statement.executeQuery(sql)) {
+            int count = 0;
+            while (reader.next()) count++;
+            return count;
+        } catch (SQLException e) {
+            throw new RuntimeException("直接执行SQL失败:" + sql, e);
+        }
+    }
+
+    /**
+     * 根据数据源获取连接
+     */
+    private static Connection getConnection(EDataSource dataSource) {
+        String url = "";
+        String username = "";
+        String password = "";
+        switch (dataSource) {
+            case SqlServer -> {
+                url = RelationshipDataBaseConfigurationManager.getSqlServerConnectionString();
+                username = RelationshipDataBaseConfigurationManager.getSqlServerUserName();
+                password = RelationshipDataBaseConfigurationManager.getSqlServerPassWord();
+            }
+            case MySql -> {
+                url = RelationshipDataBaseConfigurationManager.getMySqlConnectionString();
+                username = RelationshipDataBaseConfigurationManager.getMySqlUserName();
+                password = RelationshipDataBaseConfigurationManager.getMySqlPassWord();
+            }
+            case Sqlite -> url = RelationshipDataBaseConfigurationManager.getSqliteConnectionString();
+            case PostgreSql -> {
+                url = RelationshipDataBaseConfigurationManager.getPostgreSqlConnectionString();
+                username = RelationshipDataBaseConfigurationManager.getPostgreSqlUserName();
+                password = RelationshipDataBaseConfigurationManager.getPostgreSqlPassWord();
+            }
+            default -> throw new IllegalArgumentException("暂无" + dataSource + "对应的数据库连接字符串.");
+        }
+        try {
+            return DriverManager.getConnection(url, username, password);
+        } catch (SQLException e) {
+            throw new RuntimeException("创建连接失败.", e);
+        }
+    }
+
 }
