@@ -1,6 +1,8 @@
 package io.obase.test.core.association;
 
 import io.obase.providers.sql.EDataSource;
+import io.obase.providers.sql.SqlParameterizedView;
+import io.obase.providers.sql.sqlobject.QuerySql;
 import io.obase.test.ConfigSetUp;
 import io.obase.test.ContextUtils;
 import io.obase.test.configuration.TestCaseSourceConfigurationManager;
@@ -473,5 +475,70 @@ public class ImplementTest {
         assertEquals("客户对话", queryWords.getDialogue().getTitle());
         //客户名称是客户F
         assertEquals("客户F", ((CustomerDialogue) queryWords.getDialogue()).getCustomerName());
+    }
+
+    /**
+     * 继承关系查询SQL测试
+     * 验证查询根类型和派生类型时均会追加具体类型判别条件
+     *
+     * @param dataSource 数据源
+     */
+    @ParameterizedTest
+    @ArgumentsSource(TestCaseSourceConfigurationManager.class)
+    public void concreteTypeConditionSqlTest(EDataSource dataSource) {
+        var context = ContextUtils.createContext(dataSource);
+        List<SqlParameterizedView> views = new ArrayList<>();
+        context.registerModule((savingPipeline, deletingPipeline, queryPipeline, directlyChangingPipeline, objectContext) -> {
+            queryPipeline.getIQueryPipelinePreExecuteCommand().addListener(eventObject -> {
+                var command = eventObject.getContext().getCommand();
+                if (command instanceof QuerySql) {
+                    views.add(SqlParameterizedView.getSqlParameterizedView((QuerySql) command, dataSource));
+                }
+            });
+        });
+
+        //查询根类型 判别条件应包含自身及全部后代类型的判别值
+        views.clear();
+        context.createSet(Bike.class).toList();
+        assertEquals(1, views.size());
+        var bikeSql = views.get(0);
+        assertTrue(bikeSql.getSqlString().toUpperCase().contains("WHERE"), bikeSql.getSqlString());
+        assertEquals(4, countOccurrences(bikeSql.getSqlString(), "Type"), bikeSql.getSqlString());
+        assertTrue(bikeSql.getParameters().size() >= 4, bikeSql.getSqlString());
+
+        //查询派生类型 判别条件应包含自身及全部后代类型的判别值
+        views.clear();
+        context.createSet(MyBikeA.class).toList();
+        assertEquals(1, views.size());
+        var myBikeASql = views.get(0);
+        assertTrue(myBikeASql.getSqlString().toUpperCase().contains("WHERE"), myBikeASql.getSqlString());
+        assertEquals(2, countOccurrences(myBikeASql.getSqlString(), "Type"), myBikeASql.getSqlString());
+        assertTrue(myBikeASql.getParameters().size() >= 2, myBikeASql.getSqlString());
+
+        //查询无后代的派生类型 判别条件只包含自身判别值
+        views.clear();
+        context.createSet(MyBikeB.class).toList();
+        assertEquals(1, views.size());
+        var myBikeBSql = views.get(0);
+        assertTrue(myBikeBSql.getSqlString().toUpperCase().contains("WHERE"), myBikeBSql.getSqlString());
+        assertEquals(1, countOccurrences(myBikeBSql.getSqlString(), "Type"), myBikeBSql.getSqlString());
+        assertTrue(myBikeBSql.getParameters().size() >= 1, myBikeBSql.getSqlString());
+    }
+
+    /**
+     * 统计字符串中指定子串出现的次数
+     *
+     * @param source 源字符串
+     * @param target 要统计的子串
+     * @return 出现次数
+     */
+    private static int countOccurrences(String source, String target) {
+        int count = 0;
+        int index = 0;
+        while ((index = source.indexOf(target, index)) != -1) {
+            count++;
+            index += target.length();
+        }
+        return count;
     }
 }

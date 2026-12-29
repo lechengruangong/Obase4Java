@@ -46,7 +46,8 @@ public class ConcreteModule implements IMappingModule {
         if (queryOp.getSourceModelType() instanceof StructuralType) {
             StructuralType structuralType = (StructuralType) queryOp.getSourceModelType();
             TwoTuple<String, Object> sign = structuralType.getConcreteTypeSign();
-            if (sign != null && structuralType.getDerivingFrom() != null) {
+            //配置了具体类型区分标记的类型（包括根类型与派生类型）都需要判别条件，以与.NET版保持一致
+            if (sign != null) {
                 Method member;
                 try {
                     //如果不是标记的 就是Obase生成的
