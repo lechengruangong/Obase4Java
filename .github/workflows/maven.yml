@@ -141,10 +141,10 @@ jobs:
           distribution: 'zulu'
           java-version: '17'
           server-id: central
-          server-username: SERVER_USERNAME
-          server-password: SERVER_PASSWORD
+          server-username-env-var: SERVER_USERNAME
+          server-password-env-var: SERVER_PASSWORD
           gpg-private-key: ${{ secrets.GPG_SECRET }}
-          gpg-passphrase: GPG_PASSPHRASE
+          gpg-passphrase-env-var: GPG_PASSPHRASE
 
       - name: Show toolchain versions
         run: |
