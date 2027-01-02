@@ -392,29 +392,42 @@ public class SqlStorageStructMappingProvider implements IStorageStructMappingPro
 
         for (Field field : fields) {
             String sql;
+            DataParameter[] paras;
             switch (this.executor.getSourceType()) {
                 case Oracle:
                 case Oledb:
                 case Other:
                     throw new IllegalArgumentException("结构映射暂不支持" + this.executor.getSourceType());
                 case SqlServer:
-                    sql = "SELECT TOP 1 [" + tableName + "].[" + field.getName() + "] FROM [" + tableName + "]";
+                    //使用 sys.columns 元数据查询，表名和字段名均作为参数值绑定
+                    sql = "SELECT 1 FROM sys.columns WHERE object_id = OBJECT_ID(?) AND name = ?";
+                    paras = new DataParameter[]{createDataParameter(1, tableName), createDataParameter(2, field.getName())};
                     break;
                 case MySql:
-                    sql = "SELECT `" + tableName + "`.`" + field.getName() + "` FROM `" + tableName + "` LIMIT 0,0";
+                    //使用 information_schema 元数据查询，表名和字段名均作为参数值绑定
+                    sql = "SELECT 1 FROM information_schema.columns WHERE table_schema = DATABASE() AND table_name = ? AND column_name = ? LIMIT 1";
+                    paras = new DataParameter[]{createDataParameter(1, tableName), createDataParameter(2, field.getName())};
                     break;
                 case PostgreSql:
-                    sql = "SELECT \"" + tableName + "\".\"" + field.getName() + "\" FROM \"" + tableName + "\" LIMIT 0 OFFSET 0";
+                    //查询可见表/视图的属性，排除已删除或系统属性
+                    sql = "SELECT 1 FROM pg_attribute a JOIN pg_class c ON c.oid = a.attrelid WHERE c.relname = ? AND a.attname = ? AND a.attnum > 0 AND NOT a.attisdropped AND pg_table_is_visible(c.oid) LIMIT 1";
+                    paras = new DataParameter[]{createDataParameter(1, tableName), createDataParameter(2, field.getName())};
                     break;
                 case Sqlite:
-                    sql = "SELECT  `" + tableName + "`.`" + field.getName() + "` FROM `" + tableName + "` LIMIT 0,0";
+                    //使用可参数化的表值函数 pragma_table_info 查询字段
+                    sql = "SELECT 1 FROM pragma_table_info(?) WHERE name = ? COLLATE NOCASE LIMIT 1";
+                    paras = new DataParameter[]{createDataParameter(1, tableName), createDataParameter(2, field.getName())};
                     break;
                 default:
                     throw new IllegalArgumentException("未知的数据源类型" + this.executor.getSourceType());
             }
 
-            try (ResultSet reader = this.executor.executeReader(sql, new DataParameter[0])) {
-                reader.next();//字段长度无法查询
+            try (ResultSet reader = this.executor.executeReader(sql, paras)) {
+                if (!reader.next()) {
+                    //无行表示字段缺失
+                    lack.add(field);
+                }
+                //字段长度无法查询
                 //shorter.Add(filed)
             } catch (Exception ignore) {
                 lack.add(field);
@@ -521,29 +534,38 @@ public class SqlStorageStructMappingProvider implements IStorageStructMappingPro
     @Override
     public boolean tableExist(String name) {
         String sql;
+        DataParameter[] paras;
         switch (this.executor.getSourceType()) {
             case Oracle:
             case Oledb:
             case Other:
                 throw new IllegalArgumentException("结构映射暂不支持" + this.executor.getSourceType());
             case SqlServer:
-                sql = "SELECT TOP 1 1 FROM [" + name + "]";
+                //使用 sys.objects 元数据查询，表名作为参数值绑定；U=用户表 V=视图
+                sql = "SELECT TOP 1 1 FROM sys.objects WHERE object_id = OBJECT_ID(?) AND type IN ('U','V')";
+                paras = new DataParameter[]{createDataParameter(1, name)};
                 break;
             case PostgreSql:
-                sql = "SELECT 1 FROM \"" + name + "\"  LIMIT 0 OFFSET 1";
+                //通过 pg_table_is_visible 保持与非限定表名查询相同的 search_path 可见性语义
+                sql = "SELECT 1 FROM pg_class c WHERE c.relname = ? AND c.relkind IN ('r','p','v','m','f') AND pg_table_is_visible(c.oid) LIMIT 1";
+                paras = new DataParameter[]{createDataParameter(1, name)};
                 break;
             case MySql:
-                sql = "SELECT 1 FROM `" + name + "`  LIMIT 0,1";
+                //使用 information_schema 元数据查询当前数据库内的表和视图
+                sql = "SELECT 1 FROM information_schema.tables WHERE table_schema = DATABASE() AND table_name = ? LIMIT 1";
+                paras = new DataParameter[]{createDataParameter(1, name)};
                 break;
             case Sqlite:
-                sql = "SELECT 1 FROM `" + name + "` LIMIT 0,1";
+                //同时查询 main 与 temp 中的表和视图，表名大小写不敏感
+                sql = "SELECT 1 FROM sqlite_master WHERE type IN ('table','view') AND name = ? COLLATE NOCASE UNION ALL SELECT 1 FROM sqlite_temp_master WHERE type IN ('table','view') AND name = ? COLLATE NOCASE LIMIT 1";
+                paras = new DataParameter[]{createDataParameter(1, name), createDataParameter(2, name)};
                 break;
             default:
                 throw new IllegalArgumentException("未知的数据源类型" + this.executor.getSourceType());
         }
 
-        try (ResultSet ignored1 = this.executor.executeReader(sql, new DataParameter[0])) {
-            return true;
+        try (ResultSet reader = this.executor.executeReader(sql, paras)) {
+            return reader.next();
         } catch (Exception ignored) {
             return false;
         } finally {
